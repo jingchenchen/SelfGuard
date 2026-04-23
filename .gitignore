@@ -16,6 +16,9 @@ env/
 # vscode
 .vscode/
 
+# codex
+.codex/
+
 # Training outputs / checkpoints
 outputs/
 runs/
