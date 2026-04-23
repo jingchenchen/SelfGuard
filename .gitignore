@@ -1,7 +1,6 @@
 # Python cache
 **/__pycache__/
 *.py[cod]
-.codex/
 .DS_Store
 *.log
 
@@ -17,7 +16,7 @@ env/
 .vscode/
 
 # codex
-.codex/
+.codex
 
 # Training outputs / checkpoints
 outputs/
@@ -36,3 +35,6 @@ datasets/
 *.tar.gz
 *.npy
 *.npz
+
+# saved_models
+saved_models/

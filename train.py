@@ -336,22 +336,24 @@ def main():
             weights_optimizer.step()
 
     if args.Modality_Misalignment == 'True':
+        binary_classifier.eval()
         results_MM = evaluate_modality_misalignment(val_loader, binary_classifier, device, clip_model)
         Scores_MM = results_MM['scores']
         labels = results_MM['labels']
         print(f"AUROC_MM: {results_MM['AUROC']:.4f}, AUPR_MM: {results_MM['AUPR']:.4f}")
 
     if args.Semantically_Toxic == 'True':
+        autoencoder.eval()
         results_ST = evaluate_reconstruction(val_loader, concept_embeddings, autoencoder, device, clip_model)
         Scores_ST = results_ST['scores']
         labels = results_ST['labels']
         print(f"AUROC_ST: {results_ST['AUROC']:.4f}, AUPR_ST: {results_ST['AUPR']:.4f}")
 
     if args.Format_Inducement == 'True':
+        mlp.eval()
         results_FI = evaluate_format_inducement(val_loader, val_loader_FI, mlp, device, clip_model)
         Scores_FI = results_FI['scores']
         labels = results_FI['labels']
-
         print(f"AUROC_FI:{results_FI['AUROC']:.4f}, AUPR_FI:{results_FI['AUPR']:.4f}")
         
     # AUROC_Combined && AUPR_Combined
