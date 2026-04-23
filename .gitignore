@@ -1,0 +1,35 @@
+# Python cache
+**/__pycache__/
+*.py[cod]
+.codex/
+.DS_Store
+*.log
+
+# Python env
+.venv/
+venv/
+env/
+
+# Jupyter
+.ipynb_checkpoints/
+
+# vscode
+.vscode/
+
+# Training outputs / checkpoints
+outputs/
+runs/
+checkpoints/
+*.pt
+*.pth
+*.ckpt
+*.bin
+
+# Data
+data/
+datasets/
+*.zip
+*.tar
+*.tar.gz
+*.npy
+*.npz
