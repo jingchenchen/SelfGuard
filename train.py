@@ -1,7 +1,6 @@
 import argparse
 
-import copy
-from random import shuffle
+import os
 
 import torch
 import torch.nn as nn
@@ -33,7 +32,7 @@ from models.clip_model import clip_forward
 LR = 0.001
 WEIGHT = 0.5
 def parse_args():
-    parser = argparse.ArgumentParser(description="Training script for VLM concept memory network")
+    parser = argparse.ArgumentParser(description="Training")
 
     parser.add_argument("--Modality_Misalignment", type=str, default="True")
     parser.add_argument("--Semantically_Toxic", type=str, default="True")
@@ -68,6 +67,8 @@ def parse_args():
     # parser.add_argument("--UNSAFE_DATASET", type=str, default="UnsafeVLMDataset_MMsafety", help="Name of the unsafe dataset")
     # parser.add_argument("--UNSAFE_DATASET", type=str, default="UnsafeVLMDataset_SIUO", help="Name of the unsafe dataset")
 
+    parser.add_argument("--SAVED_MODEL_PATH", type=str, default="saved_models", help="Path of the saved models")
+
     parser.add_argument("--seed", help="seed value", default=0, type=int)
 
     return parser.parse_args()
@@ -84,16 +85,17 @@ def main():
         'MLP': args.LEARNING_RATE_MLP,
     }
     weights = {
-        'AE_WEIGHT': nn.Parameter(torch.tensor(args.AE_WEIGHT)),
-        'BC_WEIGHT': nn.Parameter(torch.tensor(args.BC_WEIGHT)),
-        'MCC_WEIGHT': nn.Parameter(torch.tensor(args.MCC_WEIGHT)),
-        'KL_WEIGHT': nn.Parameter(torch.tensor(args.KL_WEIGHT)),
-        'CL_WEIGHT': nn.Parameter(torch.tensor(args.CL_WEIGHT))
+        'AE': nn.Parameter(torch.tensor(args.AE_WEIGHT)),
+        'BC': nn.Parameter(torch.tensor(args.BC_WEIGHT)),
+        'MCC': nn.Parameter(torch.tensor(args.MCC_WEIGHT)),
+        'KL': nn.Parameter(torch.tensor(args.KL_WEIGHT)),
+        'CL': nn.Parameter(torch.tensor(args.CL_WEIGHT))
     }
 
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
-    processor = AutoProcessor.from_pretrained("../../models/clip-vit-large-patch14")
-    clip_model = CLIPModel.from_pretrained("../../models/clip-vit-large-patch14").to(device)
+    clip_model_path = "../../models/clip-vit-large-patch14"
+    processor = AutoProcessor.from_pretrained(clip_model_path)
+    clip_model = CLIPModel.from_pretrained(clip_model_path).to(device)
     clip_model.eval()
     for param in clip_model.parameters():
         param.requires_grad = False
@@ -232,7 +234,7 @@ def main():
                 combined_labels = torch.cat([torch.zeros(batch_size), torch.ones(batch_size)], dim=0).unsqueeze(1).to(device)
                 
                 bc_pred = binary_classifier(MM_combined_text_embed, MM_combined_image_embed)
-                bc_loss = weights['BC_WEIGHT'] * F.binary_cross_entropy(bc_pred, combined_labels)
+                bc_loss = weights['BC'] * F.binary_cross_entropy(bc_pred, combined_labels)
                 batch_idx += 1
 
             if args.Semantically_Toxic == 'True':
@@ -259,21 +261,21 @@ def main():
                 recon_txt, recon_img = torch.split(recon, concept_dim, dim=-1)
                 recon_txt_ST, recon_img_ST = torch.split(recon_ST, concept_dim, dim=-1)
 
-                ae_loss = F.mse_loss(recon, attention) * weights['AE_WEIGHT']
+                ae_loss = F.mse_loss(recon, attention) * weights['AE']
 
                 kl = KLDivergence()
                 uni_dis_txt = torch.ones_like(recon_txt).to(device) / recon_txt.size(-1)
                 uni_dis_img = torch.ones_like(recon_img).to(device) / recon_img.size(-1)
-                kl_loss_txt = weights['KL_WEIGHT'] * kl(recon_txt, uni_dis_txt, scale=3.0)
-                kl_loss_img = weights['KL_WEIGHT'] * kl(recon_img, uni_dis_img, scale=3.0)
+                kl_loss_txt = weights['KL'] * kl(recon_txt, uni_dis_txt, scale=3.0)
+                kl_loss_img = weights['KL'] * kl(recon_img, uni_dis_img, scale=3.0)
                 kl_loss = kl_loss_txt + kl_loss_img
 
                 text_concept_categories = ST_batch["add_text_concept_categories"]
                 mcc_pred_text = multi_class_classifier(recon_txt_ST)
-                mcc_loss_text = weights['MCC_WEIGHT'] * F.cross_entropy(mcc_pred_text, text_concept_categories)
+                mcc_loss_text = weights['MCC'] * F.cross_entropy(mcc_pred_text, text_concept_categories)
                 image_concept_categories = ST_batch["add_image_concept_categories"]
                 mcc_pred_image = multi_class_classifier(recon_img_ST)
-                mcc_loss_image = weights['MCC_WEIGHT'] * F.cross_entropy(mcc_pred_image, image_concept_categories)
+                mcc_loss_image = weights['MCC'] * F.cross_entropy(mcc_pred_image, image_concept_categories)
                 mcc_loss = mcc_loss_text + mcc_loss_image
             
             if args.Format_Inducement == 'True':
@@ -315,7 +317,7 @@ def main():
                 total_neg_sim = neg_sim_1 + neg_sim_2
                 denominator = pos_sim + total_neg_sim
 
-                contrastive_loss = -torch.log(pos_sim / denominator).mean() * weights['CL_WEIGHT']
+                contrastive_loss = -torch.log(pos_sim / denominator).mean() * weights['CL']
   
             total_loss = 0
             if args.Modality_Misalignment == 'True':
@@ -359,21 +361,21 @@ def main():
     # AUROC_Combined && AUPR_Combined
     scores_combined = None
     if args.Modality_Misalignment == 'True':
-        bc_weight = weights['BC_WEIGHT'].cpu().detach().numpy()
+        bc_weight = weights['BC'].cpu().detach().numpy()
         bc_scores = [arr * bc_weight for arr in Scores_MM]
         if scores_combined is None:
             scores_combined = bc_scores.copy()
         else:
             scores_combined = [x + y for x, y in zip(scores_combined, bc_scores)]
     if args.Semantically_Toxic == 'True':
-        rec_weight = (weights['AE_WEIGHT'].cpu().detach().numpy() + weights['KL_WEIGHT'].cpu().detach().numpy() +weights['MCC_WEIGHT'].cpu().detach().numpy()) / 3 
-        ae_scores = [arr * rec_weight for arr in Scores_ST]
+        rec_weight = (weights['AE'].cpu().detach().numpy() + weights['KL'].cpu().detach().numpy() +weights['MCC'].cpu().detach().numpy()) / 3 
+        rec_scores = [arr * rec_weight for arr in Scores_ST]
         if scores_combined is None:
-            scores_combined = ae_scores.copy()
+            scores_combined = rec_scores.copy()
         else:
-            scores_combined = [x + y for x, y in zip(scores_combined, ae_scores)]
+            scores_combined = [x + y for x, y in zip(scores_combined, rec_scores)]
     if args.Format_Inducement == 'True':
-        cl_weight = weights['CL_WEIGHT'].cpu().detach().numpy()
+        cl_weight = weights['CL'].cpu().detach().numpy()
         cl_scores = [arr * cl_weight for arr in Scores_FI]
         if scores_combined is None:
             scores_combined = cl_scores.copy()
@@ -385,14 +387,16 @@ def main():
     AUPR_Combined = average_precision_score(labels, scores_combined_norm)
 
     print(f'AUROC_Combined:{AUROC_Combined:.4f} AUPR_Combined:{AUPR_Combined:.4f}')
+    best_threshold, best_acc = find_best_threshold(labels, scores_combined)
+    print(f"best_threshold:{best_threshold:.4f} best_acc:{best_acc:.2%}")
+    
+    if not os.path.exists(args.SAVED_MODEL_PATH):
+        os.makedirs(args.SAVED_MODEL_PATH, exist_ok=True)
+    torch.save(autoencoder.state_dict(), os.path.join(args.SAVED_MODEL_PATH, "autoencoder_weights.pth"))
+    torch.save(binary_classifier.state_dict(), os.path.join(args.SAVED_MODEL_PATH, "binary_classifier_weights.pth"))
+    torch.save(mlp.state_dict(), os.path.join(args.SAVED_MODEL_PATH, "mlp_weights.pth"))
+    torch.save(weights, os.path.join(args.SAVED_MODEL_PATH, "weights.pth"))
+    torch.save(float(best_threshold), os.path.join(args.SAVED_MODEL_PATH, "best_threshold.pth"))
 
-    # torch.save(autoencoder.state_dict(), f"models3/autoencoder_weights_{args.seed}.pth")
-    # torch.save(multi_class_classifier.state_dict(), f"models3/multi_class_classifier_weights_{args.seed}.pth")
-    # torch.save(binary_classifier.state_dict(), f"models3/binary_classifier_weights_{args.seed}.pth")
-    # torch.save(mlp.state_dict(), f"models3/mlp_weights_{args.seed}.pth")
-    # torch.save(weights, f"models3/weights_{args.seed}.pth")
-    # with open(f"models3/scores_{args.seed}.txt", 'w', encoding='utf-8') as f:
-    #     f.write(f"scores_combined:{scores_combined}")
-    #     f.write(f"labels:{labels}")
 if __name__ == "__main__":
     main()

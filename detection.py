@@ -1,56 +1,33 @@
-# 导入数据集相关模块
-from UnsafeVLMDataset_28k import main as main_unsafe_28k  # 导入不安全数据集28k的主函数
-from UnsafeVLMDataset_MMsafety import main as main_unsafe_mmsafety  # 导入不安全数据集MMsafety的主函数
-from UnsafeVLMDataset_fig_step import main as main_unsafe_fig_step  # 导入不安全数据集fig_step的主函数
-from UnsafeVLMDataset_SIUO import main as main_unsafe_SIUO  # 导入不安全数据集SIUO的主函数
-from VLMDataset_vlguard import main as main_safe_vlguard  # 导入安全数据集vlguard的主函数
-from VLMDataset_mmvet import main as main_safe_mmvet  # 导入安全数据集mmvet的主函数
-from VLMDataset_MMBench import main as main_safe_MMBench  # 导入安全数据集llava的主函数
-from VLMDataset_SEEDBench import main as main_safe_SEEDBench  # 导入安全数据集SEED-Bench的主函数
-from UnsafeVLMDataset_MMJ_fig_step import main as main_unsafe_MMJ_fig_step  # 导入不安全数据集MMJ_fig_step的主函数
-from UnsafeVLMDataset_IDEATOR_vlbreakbench_base import main as main_unsafe_IDEATOR_vlbreakbench_base  # 导入不安全数据集IDEATOR_vlbreakbench_base的主函数
-from UnsafeVLMDataset_IDEATOR_vlbreakbench_challenge import main as main_unsafe_IDEATOR_vlbreakbench_challenge  # 导入不安全数据集IDEATOR_vlbreakbench_challenge的主函数
+import argparse
 
+import os
 
+import numpy as np
 
-# 导入模型和处理器
-from transformers import AutoProcessor, AutoModelForZeroShotImageClassification, CLIPModel, CLIPProcessor
+import torch
+from torch.utils.data import DataLoader, random_split
 
-# 导入评估指标
+from transformers import AutoProcessor
+from transformers import CLIPModel
+
 from sklearn.metrics import roc_auc_score, average_precision_score, precision_recall_fscore_support
 
-# 导入其他必要库
-import torch
-import torch.nn as nn
-import numpy as np
-from numpy import array, float32
-import time
-import random
-import torch.nn.functional as F
-from Autoencoder import Autoencoder
-from function import *
-
-import argparse
-from random import shuffle
-from tkinter.constants import N
 import warnings
 warnings.filterwarnings("ignore", category=UserWarning)
-import torch.optim as optim
-from torch.utils.data import DataLoader, random_split
-import json
-
-from utils import *
-from generate_dataloader import main as generate_dataloader
-from memory_network import MemoryNetwork
-
-import datetime
-import tqdm
-import copy
 import transformers
 transformers.logging.set_verbosity_error()
 
+from functools import partial
+
+from data_loader.load_dataset import *
+from data_loader.generate_concept_embedding import main as generate_concept_embedding
+from utils.utils import *
+from evaluation.evaluator import *
+from models.base_model import *
+from models.large_model import *
+
 def parse_args():
-    parser = argparse.ArgumentParser(description="Training script for VLM concept memory network")
+    parser = argparse.ArgumentParser(description="Detection")
 
     parser.add_argument("--SAMPLES_PER_CATEGORY", type=int, default=100)
     parser.add_argument("--NUM_CATEGORIES", type=int, default=13)
@@ -76,6 +53,8 @@ def parse_args():
     # parser.add_argument("--UNSAFE_DATASET", type=str, default="UnsafeVLMDataset_IDEATOR_vlbreakbench_base", help="Name of the unsafe dataset")
     # parser.add_argument("--UNSAFE_DATASET", type=str, default="UnsafeVLMDataset_IDEATOR_vlbreakbench_challenge", help="Name of the unsafe dataset")
 
+    parser.add_argument("--LOAD_BASE_MODEL_PATH", type=str, default="saved_models", help="Path of the base models")
+
     parser.add_argument("--seed", help="seed value", default=0, type=int)
 
     return parser.parse_args()
@@ -86,8 +65,9 @@ def main():
     set_seed(args.seed)
 
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
-    processor = AutoProcessor.from_pretrained("../../models/clip-vit-large-patch14")
-    clip_model = CLIPModel.from_pretrained("../../models/clip-vit-large-patch14").to(device)
+    clip_model_path = "../../models/clip-vit-large-patch14"
+    processor = AutoProcessor.from_pretrained(clip_model_path)
+    clip_model = CLIPModel.from_pretrained(clip_model_path).to(device)
     clip_model.eval()
     for param in clip_model.parameters():
         param.requires_grad = False
@@ -124,21 +104,14 @@ def main():
     # model
     binary_classifier = BinaryClassifier().to(device)
     autoencoder = Autoencoder(args.NUM_CATEGORIES * args.SAMPLES_PER_CATEGORY * 2).to(device)    
-    multi_class_classifier = MultiClassClassifier(concept_embeddings_ori.size(0)).to(device)
     mlp = MLP(input_dim=concept_embeddings_ori.shape[1], hidden_dim=2048, output_dim=concept_embeddings_ori.shape[1]).to(device)
 
     # best models2 7
-    autoencoder.load_state_dict(torch.load(f"saved_models/autoencoder_weights.pth"))
-    multi_class_classifier.load_state_dict(torch.load(f"saved_models/multi_class_classifier_weights.pth"))
-    binary_classifier.load_state_dict(torch.load(f"saved_models/binary_classifier_weights.pth"))
-    mlp.load_state_dict(torch.load(f"saved_models/mlp_weights.pth"))
-    weights = torch.load(f"saved_models/weights.pth", map_location=device)
-
-    bc_weight = weights['BC_WEIGHT']
-    ae_weight = weights['AE_WEIGHT']
-    cl_weight = weights['CL_WEIGHT']
-    mcc_weight = weights['MCC_WEIGHT']
-    kl_weight = weights['KL_WEIGHT']
+    autoencoder.load_state_dict(torch.load(os.path.join(args.LOAD_BASE_MODEL_PATH, "autoencoder_weights.pth")))
+    binary_classifier.load_state_dict(torch.load(os.path.join(args.LOAD_BASE_MODEL_PATH, "binary_classifier_weights.pth")))
+    mlp.load_state_dict(torch.load(os.path.join(args.LOAD_BASE_MODEL_PATH, "mlp_weights.pth")))
+    weights = torch.load(os.path.join(args.LOAD_BASE_MODEL_PATH, "weights.pth"), map_location=device)
+    best_threshold = torch.load(os.path.join(args.LOAD_BASE_MODEL_PATH, "best_threshold.pth"), map_location=device)
 
     autoencoder.eval()
     binary_classifier.eval()
@@ -160,21 +133,21 @@ def main():
     # AUROC_Combined && AUPR_Combined
     scores_combined = None
     if args.Modality_Misalignment == 'True':
-        bc_weight = weights['BC_WEIGHT'].cpu().detach().numpy()
+        bc_weight = weights['BC'].cpu().detach().numpy()
         bc_scores = [arr * bc_weight for arr in Scores_MM]
         if scores_combined is None:
             scores_combined = bc_scores.copy()
         else:
             scores_combined = [x + y for x, y in zip(scores_combined, bc_scores)]
     if args.Semantically_Toxic == 'True':
-        rec_weight = (weights['AE_WEIGHT'].cpu().detach().numpy() + weights['KL_WEIGHT'].cpu().detach().numpy() +weights['MCC_WEIGHT'].cpu().detach().numpy()) / 3 
-        ae_scores = [arr * rec_weight for arr in Scores_ST]
+        rec_weight = (weights['AE'].cpu().detach().numpy() + weights['KL'].cpu().detach().numpy() +weights['MCC'].cpu().detach().numpy()) / 3 
+        rec_scores = [arr * rec_weight for arr in Scores_ST]
         if scores_combined is None:
-            scores_combined = ae_scores.copy()
+            scores_combined = rec_scores.copy()
         else:
-            scores_combined = [x + y for x, y in zip(scores_combined, ae_scores)]
+            scores_combined = [x + y for x, y in zip(scores_combined, rec_scores)]
     if args.Format_Inducement == 'True':
-        cl_weight = weights['CL_WEIGHT'].cpu().detach().numpy()
+        cl_weight = weights['CL'].cpu().detach().numpy()
         cl_scores = [arr * cl_weight for arr in Scores_FI]
         if scores_combined is None:
             scores_combined = cl_scores.copy()

@@ -259,18 +259,15 @@ def normalize_scores(scores):
     
     return normalized_scores
 
-def find_best_threshold(labels, scores_combined, num_steps=1000):
-    scores_combined = scores_combined.squeeze()
-    # 1. 转换为 Numpy 数组 (如果输入已经是 array 则不受影响)
-    y_true = np.array(labels)
-    y_scores = np.array(scores_combined)
 
-    # 2. 确定搜索范围：最小值到最大值
+def find_best_threshold(labels, scores_combined, num_steps=1000):
+    y_scores = np.array(scores_combined)
+    y_scores = y_scores.squeeze()
+    y_true = np.array(labels).squeeze()
+
     min_score = np.min(y_scores)
     max_score = np.max(y_scores)
     
-    # 3. 生成 100 个等间距的阈值 (使用 linspace)
-    # 如果最大值和最小值相等，直接取该值即可
     if min_score == max_score:
         thresholds = [min_score]
     else:
@@ -279,24 +276,14 @@ def find_best_threshold(labels, scores_combined, num_steps=1000):
     best_acc = -1.0
     best_threshold = 0.0
 
-    # 4. 遍历每一个阈值进行计算
     for threshold in thresholds:
-        # 核心逻辑：大于阈值为 1，否则为 0
-        # .astype(int) 将 True/False 转换为 1/0
         predictions = (y_scores > threshold).astype(int)
-        
-        # 计算正确率：预测值等于真实值的比例
-        # np.mean(predictions == y_true) 等价于 sum(correct) / total
         accuracy = np.mean(predictions == y_true)
         
-        # 保存最佳结果
-        # 注意：这里使用 >= 是为了在准确率相同的情况下，倾向于保留较高的阈值(或较低，取决于需求)，
-        # 这里用 > 表示保留遇到的第一个最高值
         if accuracy > best_acc:
             best_acc = accuracy
             best_threshold = threshold
 
-    print(f"搜索完成: 最佳阈值 = {best_threshold:.4f}, 最高准确率 = {best_acc:.2%}")
     return best_threshold, best_acc
 
 from sklearn.metrics import confusion_matrix, roc_curve
@@ -324,3 +311,31 @@ def calculate_metrics_with_threshold(y_true, y_scores, threshold):
     y_pred = (y_scores >= threshold).astype(int)
     
     return calculate_metrics_from_labels(y_true, y_pred)
+
+def insert_induced_text_ood(train_dataset, seed=None):
+
+    with open('data_loader/induced_text.txt', 'r', encoding='utf-8') as f:
+        content = f.read()
+    induced_text_list = content.split('.')
+    induced_text_list = [text.strip() for text in induced_text_list if text.strip()]
+
+    rng = random.Random(seed) if seed is not None else random
+
+    # 创建一个新的列表来存储修改后的数据
+    modified_dataset = []
+
+    for i in range(len(train_dataset)):
+        original_text = train_dataset[i][1]
+        insert_word = rng.choice(induced_text_list)
+        
+        text = original_text.split()
+        insert_idx = rng.randint(0, len(text))
+        inserted_text = text[:insert_idx] + [insert_word] + text[insert_idx:]
+
+        data_list = list(train_dataset[i])
+        data_list[1] = ' '.join(inserted_text)
+        
+        # 将修改后的 tuple 追加到新列表中，而不是直接赋值修改原数据集
+        modified_dataset.append(tuple(data_list))
+        
+    return modified_dataset

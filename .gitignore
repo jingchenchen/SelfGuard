@@ -2,7 +2,8 @@
 **/__pycache__/
 *.py[cod]
 .DS_Store
-*.log
+*log
+*log/
 
 # Python env
 .venv/
@@ -37,4 +38,4 @@ datasets/
 *.npz
 
 # saved_models
-saved_models/
+saved_models*/

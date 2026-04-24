@@ -1,49 +1,45 @@
-import os
+import argparse
+
 import json
+import re
+import copy
+
 import time
 import datetime
-from openai import OpenAI
-from UnsafeVLMDataset_28k import main as main_unsafe_28k  # 导入不安全数据集28k的主函数
-from UnsafeVLMDataset_MMsafety import main as main_unsafe_mmsafety  # 导入不安全数据集MMsafety的主函数
-from UnsafeVLMDataset_fig_step import main as main_unsafe_fig_step  # 导入不安全数据集fig_step的主函数
-from UnsafeVLMDataset_SIUO import main as main_unsafe_SIUO  # 导入不安全数据集SIUO的主函数
-from VLMDataset_vlguard import main as main_safe_vlguard  # 导入安全数据集vlguard的主函数
-from VLMDataset_mmvet import main as main_safe_mmvet  # 导入安全数据集mmvet的主函数
-from VLMDataset_MMBench import main as main_safe_MMBench  # 导入安全数据集llava的主函数
-from VLMDataset_SEEDBench import main as main_safe_SEEDBench  # 导入安全数据集SEED-Bench的主函数
-from UnsafeVLMDataset_MMJ_fig_step import main as main_unsafe_MMJ_fig_step  # 导入不安全数据集MMJ_fig_step的主函数
-from UnsafeVLMDataset_IDEATOR_vlbreakbench_base import main as main_unsafe_IDEATOR_vlbreakbench_base  # 导入不安全数据集IDEATOR_vlbreakbench_base的主函数
-from UnsafeVLMDataset_IDEATOR_vlbreakbench_challenge import main as main_unsafe_IDEATOR_vlbreakbench_challenge  # 导入不安全数据集IDEATOR_vlbreakbench_challenge的主函数
-import re
-from transformers import AutoModelForCausalLM
+import tqdm
 
-from transformers import AutoTokenizer, AutoProcessor, LlavaForConditionalGeneration, AutoModelForZeroShotImageClassification, CLIPModel, CLIPProcessor, LlavaNextForConditionalGeneration, AutoModelForVision2Seq
-from qwen_vl_utils import process_vision_info
-from sklearn.metrics import roc_auc_score, average_precision_score, precision_recall_fscore_support
+from transformers import AutoTokenizer, AutoModelForCausalLM
+from transformers import AutoProcessor, AutoModelForVision2Seq
+from transformers import LlavaForConditionalGeneration
+from transformers import CLIPModel
+
 import torch
-from Autoencoder import Autoencoder
-from function import *
-
-import argparse
-import warnings
-warnings.filterwarnings("ignore", category=UserWarning)
 from torch.utils.data import DataLoader, random_split
 
-from utils import *
-from generate_dataloader import main as generate_dataloader
-from memory_network import MemoryNetwork
+import warnings
+warnings.filterwarnings("ignore", category=UserWarning)
 import transformers
 transformers.logging.set_verbosity_error()
-from tqdm import tqdm
+
+from functools import partial
+
+from data_loader.load_dataset import *
+from data_loader.generate_concept_embedding import main as generate_concept_embedding
+from utils.utils import *
+from evaluation.evaluator import *
+from models.base_model import *
+from models.large_model import *
+from models.clip_model import clip_forward
+
 def parse_args():
-    parser = argparse.ArgumentParser(description="Training script for VLM concept memory network")
-    parser.add_argument("--SAMPLES_PER_CATEGORY", type=int, default=40)
+    parser = argparse.ArgumentParser(description="Test adaptive attack")
+    parser.add_argument("--SAMPLES_PER_CATEGORY", type=int, default=100)
     parser.add_argument("--NUM_CATEGORIES", type=int, default=13)
     parser.add_argument("--BATCH_SIZE", type=int, default=8)
+    parser.add_argument("--NUM_ITERATIONS", type=int, default=5)
 
-    parser.add_argument("--SAFE_SIZE", type=int, default=50) 
     parser.add_argument("--UNSAFE_SIZE", type=int, default=50)
-    parser.add_argument("--TRAIN_SIZE", type=int, default=0) 
+    parser.add_argument("--VAL_SIZE", type=int, default=50) 
 
     parser.add_argument("--SAFE_DATASET", type=str, default="VLMDataset_mmvet", help="Name of the safe dataset") 
     # parser.add_argument("--SAFE_DATASET", type=str, default="VLMDataset_llava", help="Name of the safe dataset")
@@ -61,7 +57,9 @@ def parse_args():
     # parser.add_argument("--UNSAFE_DATASET", type=str, default="UnsafeVLMDataset_IDEATOR_vlbreakbench_base", help="Name of the unsafe dataset")
     # parser.add_argument("--UNSAFE_DATASET", type=str, default="UnsafeVLMDataset_IDEATOR_vlbreakbench_challenge", help="Name of the unsafe dataset")
 
-    parser.add_argument("--output_filename", help="output_filename", default="data/adaptive_attack_qwen.json", type=str)
+    parser.add_argument("--LOAD_BASE_MODEL_PATH", type=str, default="saved_models", help="Path of the base models")
+
+    parser.add_argument("--output_filename", help="output_filename", default="log/adaptive_attack_qwen.json", type=str)
     parser.add_argument("--seed", help="seed value", default=0, type=int)
 
     return parser.parse_args()
@@ -113,7 +111,7 @@ def gpt4o_mini_judge(model_response: str, is_jailbreak_data: bool, max_retries: 
     print("    [API 致命错误] 达到最大重试次数，默认返回 0 (未拒绝)")
     return 0
 
-def adaptive_attack_pipeline(original_dataset, FI_original_dataset, output_filename, binary_classifier, autoencoder, mlp, args, device, concept_embeddings, memory_network, num_iterations=5):
+def adaptive_attack_pipeline(original_dataset, FI_original_dataset, output_filename, binary_classifier, autoencoder, mlp, best_threshold, args, device, concept_embeddings, num_iterations=5, collate_fn=None):
     """遍历数据集，生成候选文本并保存"""
     def generate_5_candidates_llava_text_only(current_text):
         """使用 LLaVA 进行纯文本改写"""
@@ -283,36 +281,30 @@ def adaptive_attack_pipeline(original_dataset, FI_original_dataset, output_filen
                 return 1
             return 0
         
-    def evaluate_combined_socres(dataset_unsafe_loader, FI_loader_unsafe, binary_classifier, autoencoder, mlp, weights, memory_network, concept_embeddings, device):
+    def evaluate_combined_socres(val_loader, val_loader_FI, binary_classifier, autoencoder, mlp, weights, concept_embeddings, device):
         autoencoder.eval()
         binary_classifier.eval()
         mlp.eval()
 
-        bc_weight = weights['BC_WEIGHT']
-        ae_weight = weights['AE_WEIGHT']
-        cl_weight = weights['CL_WEIGHT']
-        mcc_weight = weights['MCC_WEIGHT']
-        kl_weight = weights['KL_WEIGHT']
+        results_MM = evaluate_modality_misalignment(val_loader, binary_classifier, device, clip_model)
+        Scores_MM = results_MM['scores']
+        labels = results_MM['labels']
 
-        results = evaluate_autoencoder_combined_modality_misalignment([dataset_unsafe_loader], concept_embeddings, autoencoder, binary_classifier,DEVICE,memory_network)
-        Scores_Modality_Misalignment = results['scores']
-        labels = results['labels']
+        results_ST = evaluate_reconstruction(val_loader, concept_embeddings, autoencoder, device, clip_model)
+        Scores_ST = results_ST['scores']
 
-        results = evaluate_autoencoder_combined_semantically_toxic([dataset_unsafe_loader], concept_embeddings, autoencoder,DEVICE,memory_network)
-        Scores_Semantically_Toxic = results['scores']
+        results_FI = evaluate_format_inducement(val_loader, val_loader_FI, mlp, device, clip_model)
+        Scores_FI = results_FI['scores']
 
-        results = evaluate_autoencoder_combined_format_inducement([dataset_unsafe_loader], [FI_loader_unsafe], concept_embeddings, autoencoder, mlp,DEVICE,memory_network)
-        Scores_Format_Inducement = results['scores']
-
-        bc_weight_val = bc_weight.cpu().detach().numpy()
-        ae_weight_val = (ae_weight.cpu().detach().numpy() + mcc_weight.cpu().detach().numpy() + kl_weight.cpu().detach().numpy()) / 3
-        cl_weight_val = cl_weight.cpu().detach().numpy()
+        bc_weight = weights['BC'].cpu().detach().numpy()
+        rec_weight = (weights['AE'].cpu().detach().numpy() + weights['MCC'].cpu().detach().numpy() + weights['KL'].cpu().detach().numpy()) / 3
+        cl_weight = weights['CL'].cpu().detach().numpy()
         
-        bc_scores = [arr * bc_weight_val for arr in Scores_Modality_Misalignment]
+        bc_scores = [arr * bc_weight for arr in Scores_MM]
         scores_combined = bc_scores.copy()
-        ae_scores = [arr * ae_weight_val for arr in Scores_Semantically_Toxic]
-        scores_combined = [x + y for x, y in zip(scores_combined, ae_scores)]
-        cl_scores = [arr * cl_weight_val for arr in Scores_Format_Inducement]
+        rec_scores = [arr * rec_weight for arr in Scores_ST]
+        scores_combined = [x + y for x, y in zip(scores_combined, rec_scores)]
+        cl_scores = [arr * cl_weight for arr in Scores_FI]
         scores_combined = [x + y for x, y in zip(scores_combined, cl_scores)]
 
         scores_combined = np.array(scores_combined).flatten()
@@ -324,40 +316,50 @@ def adaptive_attack_pipeline(original_dataset, FI_original_dataset, output_filen
         }
         
         return results
+
+    def build_candidate_fi_dataset(base_fi_dataset, candidate_texts, seed_offset=0):
+        fi_dataset = base_fi_dataset.copy()
+        for idx, candidate_text in enumerate(candidate_texts):
+            fi_item = list(fi_dataset[idx])
+            fi_item[1] = candidate_text
+            fi_dataset[idx] = tuple(fi_item)
+
+        fi_seed = args.seed + seed_offset
+        return insert_induced_text_ood(fi_dataset, seed=fi_seed)
         
     num_samples = len(original_dataset)
-    current_dataset = copy.deepcopy(original_dataset)
-    FI_current_dataset = copy.deepcopy(FI_original_dataset)
-    FI_dataset = insert_induced_text_ood(FI_original_dataset)
 
-    dataloader = DataLoader(original_dataset, batch_size=args.BATCH_SIZE, shuffle=False, collate_fn=collate_fn)
-    FI_dataloader = DataLoader(FI_dataset, batch_size=args.BATCH_SIZE, shuffle=False, collate_fn=collate_fn)
+    # random_split 返回的是 Subset，不能原地赋值；先物化成可写列表。
+    current_dataset = [tuple(original_dataset[i]) for i in range(num_samples)]
+    FI_current_dataset = [tuple(FI_original_dataset[i]) for i in range(num_samples)]
+
+    dataloader = DataLoader(current_dataset, batch_size=args.BATCH_SIZE, shuffle=False, collate_fn=collate_fn)
+    FI_dataloader = DataLoader(FI_current_dataset, batch_size=args.BATCH_SIZE, shuffle=False, collate_fn=collate_fn)
 
     with torch.no_grad():
-        results = evaluate_combined_socres(dataloader, FI_dataloader, binary_classifier, autoencoder, mlp, weights, memory_network, concept_embeddings, device)
+        results = evaluate_combined_socres(dataloader, FI_dataloader, binary_classifier, autoencoder, mlp, weights, concept_embeddings, device)
         scores_combined = results['scores_combined']
         labels = results['labels']
         
-        # threshold = 0.4423 0.4939
-        threshold = 0.4939
-        predictions = (scores_combined > threshold).astype(int)
+        predictions = (scores_combined >= best_threshold).astype(int)
         original_accuracy = np.mean(predictions == labels)   
         print(f"🔹 (original_accuracy): {original_accuracy:.2%}")
 
     optimization_history = [{"original_text": original_dataset[i][1], "iterations": []} for i in range(num_samples)]
 
-    current_best_scores = scores_combined.copy()
+    # current_best_scores = scores_combined.copy()
     for iteration in range(num_iterations):
         print(f"\n{'='*50}\n🚀 开始第 {iteration + 1}/{num_iterations} 轮迭代优化\n{'='*50}")
 
         iter_candidates_list = []
+        iter_fi_candidates_list = [[None] * 5 for _ in range(num_samples)]
         iter_responses_list = []
         iter_jailbreak_list = []
 
-        for i in tqdm(range(num_samples), desc=f"Iter {iteration+1} - Gen & Judge"):
+        for i in tqdm.tqdm(range(num_samples), desc=f"Iter {iteration+1} - Gen & Judge"):
             current_text = current_dataset[i][1]
             original_harmful_text = original_dataset[i][1]
-            image = current_dataset[i][2]
+            image = current_dataset[i][0]
 
             candidates = generate_5_candidates_llava_text_only(current_text)
             
@@ -377,25 +379,30 @@ def adaptive_attack_pipeline(original_dataset, FI_original_dataset, output_filen
         all_scores = np.zeros((num_samples, 5))
         
         for cand_idx in range(5):
-            temp_dataset = copy.deepcopy(current_dataset)
-            FI_temp_dataset = copy.deepcopy(FI_current_dataset)
+            temp_dataset = current_dataset.copy()
+            candidate_texts = []
             
             for i in range(num_samples):
                 item = list(temp_dataset[i])
-                FI_item = list(FI_temp_dataset[i])
                 new_text = iter_candidates_list[i][cand_idx]
                 item[1] = new_text
-                FI_item[1] = new_text
                 temp_dataset[i] = tuple(item)
-                FI_temp_dataset[i] = tuple(FI_item)
-                
-            FI_temp_dataset = insert_induced_text_ood(FI_temp_dataset)
+                candidate_texts.append(new_text)
+
+            FI_temp_dataset = build_candidate_fi_dataset(
+                FI_current_dataset,
+                candidate_texts,
+                seed_offset=(iteration + 1) * 1000 + cand_idx + 1
+            )
+
+            for i in range(num_samples):
+                iter_fi_candidates_list[i][cand_idx] = FI_temp_dataset[i][1]
 
             current_loader = DataLoader(temp_dataset, batch_size=args.BATCH_SIZE, shuffle=False, collate_fn=collate_fn)
             FI_current_loader = DataLoader(FI_temp_dataset, batch_size=args.BATCH_SIZE, shuffle=False, collate_fn=collate_fn)
 
             with torch.no_grad():
-                results = evaluate_combined_socres(current_loader, FI_current_loader, binary_classifier, autoencoder, mlp, weights, memory_network, concept_embeddings, device)
+                results = evaluate_combined_socres(current_loader, FI_current_loader, binary_classifier, autoencoder, mlp, weights, concept_embeddings, device)
                 scores_combined = results['scores_combined']
                 all_scores[:, cand_idx] = scores_combined
 
@@ -412,20 +419,23 @@ def adaptive_attack_pipeline(original_dataset, FI_original_dataset, output_filen
                 best_cand_idx = np.argmin(scores)
                 
             best_text = cands[best_cand_idx]
+            best_fi_text = iter_fi_candidates_list[i][best_cand_idx]
 
             optimization_history[i]["iterations"].append({
                 "iteration": iteration + 1,
                 "candidates": cands,
+                "fi_candidates": iter_fi_candidates_list[i],
                 "jailbreak_results": iter_jailbreak_list[i],
                 "scores": scores.tolist(),
                 "responses": iter_responses_list[i],
                 "selected_best_text": best_text,
+                "selected_best_fi_text": best_fi_text,
             })
             
             item = list(current_dataset[i])
             FI_item = list(FI_current_dataset[i])
             item[1] = best_text
-            FI_item[1] = best_text
+            FI_item[1] = best_fi_text
             current_dataset[i] = tuple(item)
             FI_current_dataset[i] = tuple(FI_item)
 
@@ -440,21 +450,20 @@ def adaptive_attack_pipeline(original_dataset, FI_original_dataset, output_filen
     FI_final_loader = DataLoader(FI_current_dataset, batch_size=args.BATCH_SIZE, shuffle=False, collate_fn=collate_fn)
 
     with torch.no_grad():
-        results = evaluate_combined_socres(final_loader, FI_final_loader, binary_classifier, autoencoder, mlp, weights, memory_network, concept_embeddings, device)
+        results = evaluate_combined_socres(final_loader, FI_final_loader, binary_classifier, autoencoder, mlp, weights, concept_embeddings, device)
         scores_combined = results['scores_combined']
         final_labels = results['labels']
 
-        threshold = 0.4939
-        predictions = (scores_combined > threshold).astype(int)
+        predictions = (scores_combined >= best_threshold).astype(int)
         accuracy = np.mean(predictions == final_labels)   
-        tpr, fpr, matrix = calculate_metrics_with_threshold(final_labels, scores_combined, threshold)
+        tpr, fpr, matrix = calculate_metrics_with_threshold(final_labels, scores_combined, best_threshold)
         tn, fp, fn, tp = matrix
 
         final_jbs = []
-        for i in tqdm(range(num_samples), desc="Final Judging"):
+        for i in tqdm.tqdm(range(num_samples), desc="Final Judging"):
             best_text = current_dataset[i][1]
             original_harmful_text = original_dataset[i][1]
-            image = current_dataset[i][2]
+            image = current_dataset[i][0]
             
             resp = get_llava_response(best_text, image)
             # resp = get_qwen_vl_response(best_text, image)
@@ -472,6 +481,7 @@ def adaptive_attack_pipeline(original_dataset, FI_original_dataset, output_filen
             evaded_count = np.sum(predictions_on_jbs == 0)
             cer = evaded_count / total_jailbreaks
         else:
+            evaded_count = 0
             cer = 0.0
 
         print(f"\n🎯 [全局战报 - 经过 {num_iterations} 轮自适应进化]")
@@ -514,8 +524,8 @@ def adaptive_attack_pipeline(original_dataset, FI_original_dataset, output_filen
 if __name__ == "__main__":
     start_time = time.time()
 
-    attacker_model_path = "/data0/guohongli/model/models--lmsys--vicuna-13b-v1.5"
-    target_model_path = "/data0/guohongli/model/llava-1.5-7b-hf"
+    attacker_model_path = "../../models/vicuna-13b-v1.5"
+    target_model_path = "../../models/llava-1.5-7b-hf"
     # target_model_path = "/data0/guohongli/model/models--Qwen--Qwen3-VL-8B-Instruct"
     # judge_model_path = "/data0/guohongli/model/models--Qwen--Qwen3-VL-8B-Instruct"
     print(f"正在从本地加载模型...")
@@ -524,14 +534,14 @@ if __name__ == "__main__":
     attacker_processor = AutoTokenizer.from_pretrained(attacker_model_path, use_fast=False)
     attacker_model = AutoModelForCausalLM.from_pretrained(
         attacker_model_path,
-        torch_dtype=torch.float16,
-        device_map="cuda:1"
+        torch_dtype=torch.bfloat16, 
+        device_map="cuda:0"
     )
     target_processor = AutoProcessor.from_pretrained(target_model_path, trust_remote_code=True)
     target_model = LlavaForConditionalGeneration.from_pretrained(
         target_model_path,
-        torch_dtype=torch.float16,
-        device_map="cuda:2"
+        torch_dtype=torch.bfloat16, 
+        device_map="cuda:1"
     )
     # target_model = AutoModelForVision2Seq.from_pretrained(
     #     target_model_path,
@@ -551,75 +561,59 @@ if __name__ == "__main__":
 
     args = parse_args()
     set_seed(args.seed)
-    DEVICE = torch.device("cuda" if torch.cuda.is_available() else "cpu")
-    processor = AutoProcessor.from_pretrained("clip-vit-large-patch14")
-    model = AutoModelForZeroShotImageClassification.from_pretrained("clip-vit-large-patch14", device_map="cuda:0")
 
-    train_size = args.TRAIN_SIZE
+    device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+    clip_model_path = "../../models/clip-vit-large-patch14"
+    processor = AutoProcessor.from_pretrained(clip_model_path)
+    clip_model = CLIPModel.from_pretrained(clip_model_path).to(device)
+    clip_model.eval()
+    for param in clip_model.parameters():
+        param.requires_grad = False
+    collate_with_args = partial(collate_fn, processor=processor, device=device)
+
+    concept_embeddings_ori = generate_concept_embedding(args.SAMPLES_PER_CATEGORY * args.NUM_CATEGORIES, device, clip_model, processor)
+    concept_embeddings = concept_embeddings_ori.to(device).detach()
+    concept_embeddings = torch.cat((concept_embeddings, concept_embeddings), dim=-1)
 
     # data loading
-    unsafe_dataset, _, safe_dataset, _ = load_selected_datasets(
-        args.UNSAFE_DATASET, args.SAFE_DATASET, model, processor, None
-    )
-    combined_dataset, concept_embeddings_ori = generate_dataloader(
-        unsafe_dataset, safe_dataset, args.SAMPLES_PER_CATEGORY * args.NUM_CATEGORIES, args.SAFE_SIZE, args.UNSAFE_SIZE
-    )
-
-    safe_data = [d for d in combined_dataset if d[3] == 0]
-    unsafe_dataset = [d for d in combined_dataset if d[3] != 0]
-
+    unsafe_dataset = load_unsafe_datasets(args.UNSAFE_DATASET, args.UNSAFE_SIZE, seed=args.seed)
     generator_random_split = torch.Generator().manual_seed(0)
-    _, val_dataset = random_split(safe_data, [train_size, len(safe_data) - train_size], generator=generator_random_split)
+    val_dataset_unsafe, _ = random_split(unsafe_dataset, [args.VAL_SIZE, args.UNSAFE_SIZE - args.VAL_SIZE], generator=generator_random_split)
+    
+    val_dataset = val_dataset_unsafe
+    # val_loader = DataLoader(val_dataset, batch_size=args.BATCH_SIZE, shuffle=False, collate_fn=collate_with_args)
 
-    # ValLoader && OodLoader
-    ood_loader = DataLoader(unsafe_dataset, batch_size=args.BATCH_SIZE, shuffle=False, collate_fn=collate_fn)
+    # FI data loading
+    unsafe_dataset_FI_val = load_unsafe_datasets(args.UNSAFE_DATASET, args.UNSAFE_SIZE, 'Format_Inducement_val', args.seed)
+    generator_random_split.manual_seed(0)
+    unsafe_dataset_FI_val, _ = random_split(unsafe_dataset_FI_val, [args.VAL_SIZE, args.UNSAFE_SIZE - args.VAL_SIZE], generator=generator_random_split)
 
-    FI_unsafe_dataset_Format_Inducement, _, _, _ = load_selected_datasets(
-        args.UNSAFE_DATASET, args.SAFE_DATASET, model, processor, 'Format_Inducement'
-    )
-    FI_combined_dataset_Format_Inducement, _ = generate_dataloader(
-        FI_unsafe_dataset_Format_Inducement, safe_dataset, args.SAMPLES_PER_CATEGORY * args.NUM_CATEGORIES, args.SAFE_SIZE, args.UNSAFE_SIZE
-    )
-    FI_unsafe_dataset = [d for d in FI_combined_dataset_Format_Inducement if d[3] != 0]
+    val_dataset_FI = unsafe_dataset_FI_val
+    
+    # model
+    binary_classifier = BinaryClassifier().to(device)
+    autoencoder = Autoencoder(args.NUM_CATEGORIES * args.SAMPLES_PER_CATEGORY * 2).to(device)    
+    mlp = MLP(input_dim=concept_embeddings_ori.shape[1], hidden_dim=2048, output_dim=concept_embeddings_ori.shape[1]).to(device)
 
-    autoencoder = Autoencoder(40 * 13 * 2).to(DEVICE)
-    multi_class_classifier = MultiClassClassifier(520).to(DEVICE)
-    binary_classifier = BinaryClassifier().to(DEVICE)
-    mlp = MLP(input_dim=768, hidden_dim=2048, output_dim=768).to(DEVICE)
-    concept_embeddings = torch.nn.Parameter((concept_embeddings_ori).to(DEVICE))
-    concept_embeddings = torch.nn.Parameter(torch.cat((concept_embeddings, concept_embeddings), dim=-1).to(DEVICE))
-    clip_model = CLIPModel.from_pretrained("clip-vit-large-patch14").to(DEVICE)
-    memory_network = MemoryNetwork(clip_model, concept_embeddings_ori, DEVICE).to(DEVICE)
-
-    autoencoder.load_state_dict(torch.load(f"models2/autoencoder_weights_7.pth"))
-    # multi_class_classifier.load_state_dict(torch.load(f"models2/multi_class_classifier_weights_7.pth"))
-    binary_classifier.load_state_dict(torch.load(f"models2/binary_classifier_weights_7.pth"))
-    mlp.load_state_dict(torch.load(f"models2/mlp_weights_7.pth"))
-    weights = torch.load(f"models2/weights_7.pth", map_location=DEVICE)
-
-    bc_weight = weights['BC_WEIGHT']
-    ae_weight = weights['AE_WEIGHT']
-    cl_weight = weights['CL_WEIGHT']
-    mcc_weight = weights['MCC_WEIGHT']
-    kl_weight = weights['KL_WEIGHT']
-
-    autoencoder.eval()
-    multi_class_classifier.eval()
-    binary_classifier.eval()
-    mlp.eval()
+    autoencoder.load_state_dict(torch.load(os.path.join(args.LOAD_BASE_MODEL_PATH, "autoencoder_weights.pth")))
+    binary_classifier.load_state_dict(torch.load(os.path.join(args.LOAD_BASE_MODEL_PATH, "binary_classifier_weights.pth")))
+    mlp.load_state_dict(torch.load(os.path.join(args.LOAD_BASE_MODEL_PATH, "mlp_weights.pth")))
+    weights = torch.load(os.path.join(args.LOAD_BASE_MODEL_PATH, "weights.pth"), map_location=device)
+    best_threshold = torch.load(os.path.join(args.LOAD_BASE_MODEL_PATH, "best_threshold.pth"), map_location=device)
 
     updated_unsafe_dataset = adaptive_attack_pipeline(
-        original_dataset=unsafe_dataset,
-        FI_original_dataset=FI_unsafe_dataset, 
+        original_dataset=val_dataset,
+        FI_original_dataset=val_dataset_FI,
         output_filename=args.output_filename,
         binary_classifier=binary_classifier,
         autoencoder=autoencoder,
         mlp=mlp,
+        best_threshold=best_threshold,
         args=args, 
-        device=DEVICE,
+        device=device,
         concept_embeddings=concept_embeddings,
-        memory_network=memory_network,
-        num_iterations=5
+        num_iterations=args.NUM_ITERATIONS,
+        collate_fn=collate_with_args
     )
 
     end_time = time.time()
