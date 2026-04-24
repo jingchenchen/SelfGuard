@@ -39,3 +39,6 @@ datasets/
 
 # saved_models
 saved_models*/
+
+# deprecated
+deprecated/
