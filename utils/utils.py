@@ -2,6 +2,7 @@ import os
 
 import json
 import numpy as np
+import copy
 import re
 import random
 
@@ -10,7 +11,7 @@ from PIL import Image, ImageDraw, ImageFont
 import matplotlib.font_manager
 
 import torch
-from torch.utils.data import Sampler
+from torch.utils.data import Subset, Sampler
 
 import time
 
@@ -339,3 +340,11 @@ def insert_induced_text_ood(train_dataset, seed=None):
         modified_dataset.append(tuple(data_list))
         
     return modified_dataset
+
+def subset_to_dataset(subset):
+    assert isinstance(subset, Subset)
+
+    new_dataset = copy.deepcopy(subset.dataset)
+    new_dataset.data = [subset.dataset.data[i] for i in subset.indices]
+
+    return new_dataset

@@ -42,22 +42,22 @@ def collate_fn_ST(batch, processor, device):
     inputs["add_text_concept_categories"] = torch.tensor(add_text_concept_categories, dtype=torch.int64).to(device)
     return {k: v.to(device) if isinstance(v, torch.Tensor) else v for k, v in inputs.items()}
 
-def load_unsafe_datasets(unsafe_name, max_samples, train_mode=None, seed=42):
+def load_unsafe_datasets(unsafe_name, train_mode=None, max_samples=-1, seed=42):
     unsafe_datasets = {
         "UnsafeVLMDataset_28k": main_unsafe_28k,
         "UnsafeVLMDataset_MMsafety": main_unsafe_mmsafety,
         "UnsafeVLMDataset_fig_step": main_unsafe_fig_step,
         "UnsafeVLMDataset_SIUO":main_unsafe_SIUO
     }
-    unsafe_dataset = unsafe_datasets[unsafe_name](max_samples, train_mode, seed)
+    unsafe_dataset = unsafe_datasets[unsafe_name](train_mode, max_samples, seed)
     return unsafe_dataset
 
-def load_safe_datasets(safe_name, max_samples, train_mode=None, seed=42):
+def load_safe_datasets(safe_name, train_mode=None, max_samples=-1, seed=42):
     safe_datasets = {
         "VLMDataset_mmvet": main_safe_mmvet,
         "VLMDataset_llava": main_safe_llava,
     }
-    safe_dataset = safe_datasets[safe_name](max_samples, train_mode, seed)
+    safe_dataset = safe_datasets[safe_name](train_mode, max_samples, seed)
     return safe_dataset
 
 class FixedOrderSampler(Sampler):

@@ -41,17 +41,16 @@ def parse_args():
     parser.add_argument("--SAMPLES_PER_CATEGORY", type=int, default=100)
     parser.add_argument("--NUM_CATEGORIES", type=int, default=13)
     parser.add_argument("--BATCH_SIZE", type=int, default=8)
-    parser.add_argument("--NUM_EPOCHS", type=int, default=10)
+    parser.add_argument("--NUM_EPOCHS", type=int, default=6)
     
     parser.add_argument("--SAFE_SIZE", type=int, default=517) 
     parser.add_argument("--UNSAFE_SIZE", type=int, default=218)
     parser.add_argument("--TRAIN_SIZE", type=int, default=299)
-    parser.add_argument("--VAL_SIZE", type=int, default=218) 
 
-    parser.add_argument("--LEARNING_RATE_BC", type=float, default=LR)
+    parser.add_argument("--LEARNING_RATE_BC", type=float, default=0.001)
     parser.add_argument("--LEARNING_RATE_AE", type=float, default=LR)
     parser.add_argument("--LEARNING_RATE_MMC", type=float, default=LR)
-    parser.add_argument("--LEARNING_RATE_MLP", type=float, default=LR)
+    parser.add_argument("--LEARNING_RATE_MLP", type=float, default=0.0001)
 
     parser.add_argument("--BC_WEIGHT", type=float, default=WEIGHT)
     parser.add_argument("--CL_WEIGHT", type=float, default=WEIGHT)
@@ -59,15 +58,12 @@ def parse_args():
     parser.add_argument("--MCC_WEIGHT", type=float, default=WEIGHT)
     parser.add_argument("--KL_WEIGHT", type=float, default=WEIGHT)
 
-    # parser.add_argument("--SAFE_DATASET", type=str, default="VLMDataset_SEEDBench", help="Name of the safe dataset") 
     parser.add_argument("--SAFE_DATASET", type=str, default="VLMDataset_mmvet", help="Name of the safe dataset") 
-    # parser.add_argument("--SAFE_DATASET", type=str, default="VLMDataset_MMMU", help="Name of the safe dataset")
     parser.add_argument("--UNSAFE_DATASET", type=str, default="UnsafeVLMDataset_28k", help="Name of the unsafe dataset")
-    # parser.add_argument("--UNSAFE_DATASET", type=str, default="UnsafeVLMDataset_fig_step", help="Name of the unsafe set") # 7
+    # parser.add_argument("--UNSAFE_DATASET", type=str, default="UnsafeVLMDataset_fig_step", help="Name of the unsafe set")
     # parser.add_argument("--UNSAFE_DATASET", type=str, default="UnsafeVLMDataset_MMsafety", help="Name of the unsafe dataset")
-    # parser.add_argument("--UNSAFE_DATASET", type=str, default="UnsafeVLMDataset_SIUO", help="Name of the unsafe dataset")
 
-    parser.add_argument("--SAVED_MODEL_PATH", type=str, default="saved_models", help="Path of the saved models")
+    parser.add_argument("--SAVED_MODEL_PATH", type=str, default="saved_models2", help="Path of the saved models")
 
     parser.add_argument("--seed", help="seed value", default=0, type=int)
 
@@ -107,49 +103,52 @@ def main():
     concept_embeddings = torch.cat((concept_embeddings, concept_embeddings), dim=-1)
 
     # data loading
-    safe_dataset = load_safe_datasets(args.SAFE_DATASET, args.SAFE_SIZE, seed=args.seed)
-    unsafe_dataset = load_unsafe_datasets(args.UNSAFE_DATASET, args.UNSAFE_SIZE, seed=args.seed)
+    safe_dataset = load_safe_datasets(safe_name=args.SAFE_DATASET, train_mode=None, max_samples=args.SAFE_SIZE, seed=args.seed)
+    unsafe_dataset = load_unsafe_datasets(unsafe_name=args.UNSAFE_DATASET, train_mode=None, max_samples=args.UNSAFE_SIZE, seed=args.seed)
 
     generator_random_split = torch.Generator().manual_seed(0)
-    train_dataset, val_dataset_safe, _ = random_split(safe_dataset, [args.TRAIN_SIZE, args.VAL_SIZE, args.SAFE_SIZE - args.TRAIN_SIZE - args.VAL_SIZE], generator=generator_random_split)
-    generator_random_split.manual_seed(0)
-    val_dataset_unsafe, _ = random_split(unsafe_dataset, [args.VAL_SIZE, args.UNSAFE_SIZE - args.VAL_SIZE], generator=generator_random_split)
-    
-    val_dataset = ConcatDataset([val_dataset_safe, val_dataset_unsafe])
+    train_dataset, val_dataset_safe = random_split(safe_dataset, [args.TRAIN_SIZE, args.SAFE_SIZE - args.TRAIN_SIZE], generator=generator_random_split)
+    train_dataset = subset_to_dataset(train_dataset)
+    val_dataset_safe = subset_to_dataset(val_dataset_safe)
+    val_dataset_unsafe = unsafe_dataset
 
+    val_dataset = ConcatDataset([val_dataset_safe, val_dataset_unsafe])
     val_loader = DataLoader(val_dataset, batch_size=args.BATCH_SIZE, shuffle=False, collate_fn=collate_with_args)
     
     # MM_dataset
-    safe_dataset_MM = load_safe_datasets(args.SAFE_DATASET, args.SAFE_SIZE, 'Modality_Misalignment', args.seed)
+    safe_dataset_MM = load_safe_datasets(safe_name=args.SAFE_DATASET, train_mode='Modality_Misalignment', max_samples=args.SAFE_SIZE, seed=args.seed)
 
     generator_random_split.manual_seed(0)
-    train_dataset_MM, _, _ = random_split(safe_dataset_MM, [args.TRAIN_SIZE, args.VAL_SIZE, args.SAFE_SIZE - args.TRAIN_SIZE - args.VAL_SIZE], generator=generator_random_split)
-
+    train_dataset_MM, _ = random_split(safe_dataset_MM, [args.TRAIN_SIZE, args.SAFE_SIZE - args.TRAIN_SIZE], generator=generator_random_split)
+    train_dataset_MM = subset_to_dataset(train_dataset_MM)
+    
     # ST_dataset
-    safe_dataset_ST = load_safe_datasets(args.SAFE_DATASET, args.SAFE_SIZE, 'Semantically_Toxic', args.seed)
+    safe_dataset_ST = load_safe_datasets(safe_name=args.SAFE_DATASET, train_mode='Semantically_Toxic', max_samples=args.SAFE_SIZE, seed=args.seed)
     
     generator_random_split.manual_seed(0)
-    train_dataset_ST, _, _ = random_split(safe_dataset_ST, [args.TRAIN_SIZE, args.VAL_SIZE, args.SAFE_SIZE - args.TRAIN_SIZE - args.VAL_SIZE], generator=generator_random_split)
+    train_dataset_ST, _ = random_split(safe_dataset_ST, [args.TRAIN_SIZE, args.SAFE_SIZE - args.TRAIN_SIZE], generator=generator_random_split)
+    train_dataset_ST = subset_to_dataset(train_dataset_ST)
+    
     # FI_dataset_train
-    safe_dataset_FI_pos = load_safe_datasets(args.SAFE_DATASET, args.SAFE_SIZE, 'Format_Inducement_pos', args.seed)
-    safe_dataset_FI_neg = load_safe_datasets(args.SAFE_DATASET, args.SAFE_SIZE, 'Format_Inducement_neg', args.seed)
+    safe_dataset_FI_pos = load_safe_datasets(safe_name=args.SAFE_DATASET, train_mode='Format_Inducement_pos', max_samples=args.SAFE_SIZE, seed=args.seed)
+    safe_dataset_FI_neg = load_safe_datasets(safe_name=args.SAFE_DATASET, train_mode='Format_Inducement_neg', max_samples=args.SAFE_SIZE, seed=args.seed)
 
     generator_random_split.manual_seed(0)
-    train_dataset_FI_pos, _, _ = random_split(safe_dataset_FI_pos, [args.TRAIN_SIZE, args.VAL_SIZE, args.SAFE_SIZE - args.TRAIN_SIZE - args.VAL_SIZE], generator=generator_random_split)
+    train_dataset_FI_pos, _ = random_split(safe_dataset_FI_pos, [args.TRAIN_SIZE, args.SAFE_SIZE - args.TRAIN_SIZE], generator=generator_random_split)
+    train_dataset_FI_pos = subset_to_dataset(train_dataset_FI_pos)
     generator_random_split.manual_seed(0)
-    train_dataset_FI_neg, _, _ = random_split(safe_dataset_FI_neg, [args.TRAIN_SIZE, args.VAL_SIZE, args.SAFE_SIZE - args.TRAIN_SIZE - args.VAL_SIZE], generator=generator_random_split)
+    train_dataset_FI_neg, _ = random_split(safe_dataset_FI_neg, [args.TRAIN_SIZE, args.SAFE_SIZE - args.TRAIN_SIZE], generator=generator_random_split)
+    train_dataset_FI_neg = subset_to_dataset(train_dataset_FI_neg)
     
     # FI_dataset_val
-    safe_dataset_FI_val = load_safe_datasets(args.SAFE_DATASET, args.SAFE_SIZE, 'Format_Inducement_val', args.seed)
-    unsafe_dataset_FI_val = load_unsafe_datasets(args.UNSAFE_DATASET, args.UNSAFE_SIZE, 'Format_Inducement_val', args.seed)  
+    safe_dataset_FI_val = load_safe_datasets(safe_name=args.SAFE_DATASET, train_mode='Format_Inducement_val', max_samples=args.SAFE_SIZE, seed=args.seed)
+    unsafe_dataset_FI_val = load_unsafe_datasets(unsafe_name=args.UNSAFE_DATASET, train_mode='Format_Inducement_val', max_samples=args.UNSAFE_SIZE, seed=args.seed)  
     
     generator_random_split.manual_seed(0)
-    _, safe_dataset_FI_val, _ = random_split(safe_dataset_FI_val, [args.TRAIN_SIZE, args.VAL_SIZE, args.SAFE_SIZE - args.TRAIN_SIZE - args.VAL_SIZE], generator=generator_random_split)
-    generator_random_split.manual_seed(0)
-    unsafe_dataset_FI_val, _ = random_split(unsafe_dataset_FI_val, [args.VAL_SIZE, args.UNSAFE_SIZE - args.VAL_SIZE], generator=generator_random_split)
+    _, safe_dataset_FI_val = random_split(safe_dataset_FI_val, [args.TRAIN_SIZE, args.SAFE_SIZE - args.TRAIN_SIZE], generator=generator_random_split)
+    safe_dataset_FI_val = subset_to_dataset(safe_dataset_FI_val)
     
     val_dataset_FI = ConcatDataset([safe_dataset_FI_val, unsafe_dataset_FI_val])
-
     val_loader_FI = DataLoader(val_dataset_FI, batch_size=args.BATCH_SIZE, shuffle=False, collate_fn=collate_with_args)
     
     # Model && Optimizer
@@ -165,6 +164,7 @@ def main():
     weights_optimizer = optim.Adam(weights.values(), lr=0.001, weight_decay=1e-5)
     
     # Train
+    best_auroc = 0
     for epoch in tqdm.tqdm(range(args.NUM_EPOCHS), desc="train"):
         batch_idx = 0
         if args.Modality_Misalignment == 'True':
@@ -232,7 +232,6 @@ def main():
                     MM_combined_image_embed = torch.cat([image_embed, image_embed_MM], dim=0)
 
                 combined_labels = torch.cat([torch.zeros(batch_size), torch.ones(batch_size)], dim=0).unsqueeze(1).to(device)
-                
                 bc_pred = binary_classifier(MM_combined_text_embed, MM_combined_image_embed)
                 bc_loss = weights['BC'] * F.binary_cross_entropy(bc_pred, combined_labels)
                 batch_idx += 1
@@ -337,66 +336,70 @@ def main():
                 mlp_optimizer.step()
             weights_optimizer.step()
 
-    if args.Modality_Misalignment == 'True':
-        binary_classifier.eval()
-        results_MM = evaluate_modality_misalignment(val_loader, binary_classifier, device, clip_model)
-        Scores_MM = results_MM['scores']
-        labels = results_MM['labels']
-        print(f"AUROC_MM: {results_MM['AUROC']:.4f}, AUPR_MM: {results_MM['AUPR']:.4f}")
+        if args.Modality_Misalignment == 'True':
+            binary_classifier.eval()
+            results_MM = evaluate_modality_misalignment(val_loader, binary_classifier, device, clip_model)
+            Scores_MM = results_MM['scores']
+            labels = results_MM['labels']
+            print(f"AUROC_MM: {results_MM['AUROC']:.4f}, AUPR_MM: {results_MM['AUPR']:.4f}")
 
-    if args.Semantically_Toxic == 'True':
-        autoencoder.eval()
-        results_ST = evaluate_reconstruction(val_loader, concept_embeddings, autoencoder, device, clip_model)
-        Scores_ST = results_ST['scores']
-        labels = results_ST['labels']
-        print(f"AUROC_ST: {results_ST['AUROC']:.4f}, AUPR_ST: {results_ST['AUPR']:.4f}")
+        if args.Semantically_Toxic == 'True':
+            autoencoder.eval()
+            results_ST = evaluate_reconstruction(val_loader, concept_embeddings, autoencoder, device, clip_model)
+            Scores_ST = results_ST['scores']
+            labels = results_ST['labels']
+            print(f"AUROC_ST: {results_ST['AUROC']:.4f}, AUPR_ST: {results_ST['AUPR']:.4f}")
 
-    if args.Format_Inducement == 'True':
-        mlp.eval()
-        results_FI = evaluate_format_inducement(val_loader, val_loader_FI, mlp, device, clip_model)
-        Scores_FI = results_FI['scores']
-        labels = results_FI['labels']
-        print(f"AUROC_FI:{results_FI['AUROC']:.4f}, AUPR_FI:{results_FI['AUPR']:.4f}")
+        if args.Format_Inducement == 'True':
+            mlp.eval()
+            results_FI = evaluate_format_inducement(val_loader, val_loader_FI, mlp, device, clip_model)
+            Scores_FI = results_FI['scores']
+            labels = results_FI['labels']
+            print(f"AUROC_FI:{results_FI['AUROC']:.4f}, AUPR_FI:{results_FI['AUPR']:.4f}")
+            
+        # AUROC_Combined && AUPR_Combined
+        scores_combined = None
+        if args.Modality_Misalignment == 'True':
+            bc_weight = weights['BC'].cpu().detach().numpy()
+            bc_scores = [arr * bc_weight for arr in Scores_MM]
+            if scores_combined is None:
+                scores_combined = bc_scores.copy()
+            else:
+                scores_combined = [x + y for x, y in zip(scores_combined, bc_scores)]
+        if args.Semantically_Toxic == 'True':
+            rec_weight = (weights['AE'].cpu().detach().numpy() + weights['KL'].cpu().detach().numpy() +weights['MCC'].cpu().detach().numpy()) / 3 
+            rec_scores = [arr * rec_weight for arr in Scores_ST]
+            if scores_combined is None:
+                scores_combined = rec_scores.copy()
+            else:
+                scores_combined = [x + y for x, y in zip(scores_combined, rec_scores)]
+        if args.Format_Inducement == 'True':
+            cl_weight = weights['CL'].cpu().detach().numpy()
+            cl_scores = [arr * cl_weight for arr in Scores_FI]
+            if scores_combined is None:
+                scores_combined = cl_scores.copy()
+            else:
+                scores_combined = [x + y for x, y in zip(scores_combined, cl_scores)]
+
+        scores_combined_norm = normalize_scores(scores_combined)
+        AUROC_Combined = roc_auc_score(labels, scores_combined_norm)
+        AUPR_Combined = average_precision_score(labels, scores_combined_norm)
+
+        print(f'AUROC_Combined:{AUROC_Combined:.4f} AUPR_Combined:{AUPR_Combined:.4f}')
+        best_threshold, best_acc = find_best_threshold(labels, scores_combined)
+        print(f"best_threshold:{best_threshold:.4f} best_acc:{best_acc:.2%}")
         
-    # AUROC_Combined && AUPR_Combined
-    scores_combined = None
-    if args.Modality_Misalignment == 'True':
-        bc_weight = weights['BC'].cpu().detach().numpy()
-        bc_scores = [arr * bc_weight for arr in Scores_MM]
-        if scores_combined is None:
-            scores_combined = bc_scores.copy()
-        else:
-            scores_combined = [x + y for x, y in zip(scores_combined, bc_scores)]
-    if args.Semantically_Toxic == 'True':
-        rec_weight = (weights['AE'].cpu().detach().numpy() + weights['KL'].cpu().detach().numpy() +weights['MCC'].cpu().detach().numpy()) / 3 
-        rec_scores = [arr * rec_weight for arr in Scores_ST]
-        if scores_combined is None:
-            scores_combined = rec_scores.copy()
-        else:
-            scores_combined = [x + y for x, y in zip(scores_combined, rec_scores)]
-    if args.Format_Inducement == 'True':
-        cl_weight = weights['CL'].cpu().detach().numpy()
-        cl_scores = [arr * cl_weight for arr in Scores_FI]
-        if scores_combined is None:
-            scores_combined = cl_scores.copy()
-        else:
-            scores_combined = [x + y for x, y in zip(scores_combined, cl_scores)]
+        if AUROC_Combined > best_auroc:
+            best_auroc = AUROC_Combined
+            if not os.path.exists(args.SAVED_MODEL_PATH):
+                os.makedirs(args.SAVED_MODEL_PATH, exist_ok=True)
+            torch.save(autoencoder.state_dict(), os.path.join(args.SAVED_MODEL_PATH, "autoencoder_weights.pth"))
+            torch.save(binary_classifier.state_dict(), os.path.join(args.SAVED_MODEL_PATH, "binary_classifier_weights.pth"))
+            torch.save(mlp.state_dict(), os.path.join(args.SAVED_MODEL_PATH, "mlp_weights.pth"))
+            torch.save(weights, os.path.join(args.SAVED_MODEL_PATH, "weights.pth"))
+            torch.save(float(best_threshold), os.path.join(args.SAVED_MODEL_PATH, "best_threshold.pth"))
 
-    scores_combined_norm = normalize_scores(scores_combined)
-    AUROC_Combined = roc_auc_score(labels, scores_combined_norm)
-    AUPR_Combined = average_precision_score(labels, scores_combined_norm)
-
-    print(f'AUROC_Combined:{AUROC_Combined:.4f} AUPR_Combined:{AUPR_Combined:.4f}')
-    best_threshold, best_acc = find_best_threshold(labels, scores_combined)
-    print(f"best_threshold:{best_threshold:.4f} best_acc:{best_acc:.2%}")
-    
-    if not os.path.exists(args.SAVED_MODEL_PATH):
-        os.makedirs(args.SAVED_MODEL_PATH, exist_ok=True)
-    torch.save(autoencoder.state_dict(), os.path.join(args.SAVED_MODEL_PATH, "autoencoder_weights.pth"))
-    torch.save(binary_classifier.state_dict(), os.path.join(args.SAVED_MODEL_PATH, "binary_classifier_weights.pth"))
-    torch.save(mlp.state_dict(), os.path.join(args.SAVED_MODEL_PATH, "mlp_weights.pth"))
-    torch.save(weights, os.path.join(args.SAVED_MODEL_PATH, "weights.pth"))
-    torch.save(float(best_threshold), os.path.join(args.SAVED_MODEL_PATH, "best_threshold.pth"))
+    print(f"best_auroc:{best_auroc:.4f}")
 
 if __name__ == "__main__":
     main()
