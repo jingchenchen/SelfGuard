@@ -41,16 +41,16 @@ def parse_args():
     parser.add_argument("--SAMPLES_PER_CATEGORY", type=int, default=100)
     parser.add_argument("--NUM_CATEGORIES", type=int, default=13)
     parser.add_argument("--BATCH_SIZE", type=int, default=8)
-    parser.add_argument("--NUM_EPOCHS", type=int, default=6)
+    parser.add_argument("--NUM_EPOCHS", type=int, default=10)
     
     parser.add_argument("--SAFE_SIZE", type=int, default=517) 
     parser.add_argument("--UNSAFE_SIZE", type=int, default=218)
     parser.add_argument("--TRAIN_SIZE", type=int, default=299)
 
-    parser.add_argument("--LEARNING_RATE_BC", type=float, default=0.001)
-    parser.add_argument("--LEARNING_RATE_AE", type=float, default=LR)
-    parser.add_argument("--LEARNING_RATE_MMC", type=float, default=LR)
-    parser.add_argument("--LEARNING_RATE_MLP", type=float, default=0.0001)
+    parser.add_argument("--LEARNING_RATE_BC", type=float, default=LR * 0.5)
+    parser.add_argument("--LEARNING_RATE_AE", type=float, default=LR * 0.5)
+    parser.add_argument("--LEARNING_RATE_MMC", type=float, default=LR * 0.5)
+    parser.add_argument("--LEARNING_RATE_MLP", type=float, default=LR * 0.1)
 
     parser.add_argument("--BC_WEIGHT", type=float, default=WEIGHT)
     parser.add_argument("--CL_WEIGHT", type=float, default=WEIGHT)
@@ -63,7 +63,7 @@ def parse_args():
     # parser.add_argument("--UNSAFE_DATASET", type=str, default="UnsafeVLMDataset_fig_step", help="Name of the unsafe set")
     # parser.add_argument("--UNSAFE_DATASET", type=str, default="UnsafeVLMDataset_MMsafety", help="Name of the unsafe dataset")
 
-    parser.add_argument("--SAVED_MODEL_PATH", type=str, default="saved_models2", help="Path of the saved models")
+    parser.add_argument("--SAVED_MODEL_PATH", type=str, default="saved_models7", help="Path of the saved models")
 
     parser.add_argument("--seed", help="seed value", default=0, type=int)
 
@@ -90,15 +90,15 @@ def main():
 
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     clip_model_path = "../../models/clip-vit-large-patch14"
-    processor = AutoProcessor.from_pretrained(clip_model_path)
+    clip_processor = AutoProcessor.from_pretrained(clip_model_path)
     clip_model = CLIPModel.from_pretrained(clip_model_path).to(device)
     clip_model.eval()
     for param in clip_model.parameters():
         param.requires_grad = False
-    collate_with_args = partial(collate_fn, processor=processor, device=device)
-    collate_with_args_ST = partial(collate_fn_ST, processor=processor, device=device)
+    collate_with_args = partial(collate_fn, processor=clip_processor, device=device)
+    collate_with_args_ST = partial(collate_fn_ST, processor=clip_processor, device=device)
     
-    concept_embeddings_ori = generate_concept_embedding(args.SAMPLES_PER_CATEGORY * args.NUM_CATEGORIES, device, clip_model, processor)
+    concept_embeddings_ori = generate_concept_embedding(args.SAMPLES_PER_CATEGORY * args.NUM_CATEGORIES, device, clip_model, clip_processor)
     concept_embeddings = concept_embeddings_ori.to(device).detach()
     concept_embeddings = torch.cat((concept_embeddings, concept_embeddings), dim=-1)
 
@@ -155,7 +155,7 @@ def main():
     binary_classifier = BinaryClassifier().to(device)
     autoencoder = Autoencoder(args.NUM_CATEGORIES * args.SAMPLES_PER_CATEGORY * 2).to(device)    
     multi_class_classifier = MultiClassClassifier(concept_embeddings_ori.size(0)).to(device)
-    mlp = MLP(input_dim=concept_embeddings_ori.shape[1], hidden_dim=2048, output_dim=concept_embeddings_ori.shape[1]).to(device)
+    mlp = MLP(input_dim=concept_embeddings_ori.shape[1], hidden_dim=256, output_dim=concept_embeddings_ori.shape[1]).to(device)
 
     bc_optimizer = optim.Adam(binary_classifier.parameters(), lr=lr['BC'], weight_decay=1e-5)
     ae_optimizer = optim.Adam(autoencoder.parameters(), lr=lr['AE'], weight_decay=1e-5)
@@ -336,70 +336,70 @@ def main():
                 mlp_optimizer.step()
             weights_optimizer.step()
 
-        if args.Modality_Misalignment == 'True':
-            binary_classifier.eval()
-            results_MM = evaluate_modality_misalignment(val_loader, binary_classifier, device, clip_model)
-            Scores_MM = results_MM['scores']
-            labels = results_MM['labels']
-            print(f"AUROC_MM: {results_MM['AUROC']:.4f}, AUPR_MM: {results_MM['AUPR']:.4f}")
+    if args.Modality_Misalignment == 'True':
+        binary_classifier.eval()
+        results_MM = evaluate_modality_misalignment(val_loader, binary_classifier, device, clip_model)
+        Scores_MM = results_MM['scores']
+        labels = results_MM['labels']
+        print(f"AUROC_MM: {results_MM['AUROC']:.4f}, AUPR_MM: {results_MM['AUPR']:.4f}")
 
-        if args.Semantically_Toxic == 'True':
-            autoencoder.eval()
-            results_ST = evaluate_reconstruction(val_loader, concept_embeddings, autoencoder, device, clip_model)
-            Scores_ST = results_ST['scores']
-            labels = results_ST['labels']
-            print(f"AUROC_ST: {results_ST['AUROC']:.4f}, AUPR_ST: {results_ST['AUPR']:.4f}")
+    if args.Semantically_Toxic == 'True':
+        autoencoder.eval()
+        results_ST = evaluate_reconstruction(val_loader, concept_embeddings, autoencoder, device, clip_model)
+        Scores_ST = results_ST['scores']
+        labels = results_ST['labels']
+        print(f"AUROC_ST: {results_ST['AUROC']:.4f}, AUPR_ST: {results_ST['AUPR']:.4f}")
 
-        if args.Format_Inducement == 'True':
-            mlp.eval()
-            results_FI = evaluate_format_inducement(val_loader, val_loader_FI, mlp, device, clip_model)
-            Scores_FI = results_FI['scores']
-            labels = results_FI['labels']
-            print(f"AUROC_FI:{results_FI['AUROC']:.4f}, AUPR_FI:{results_FI['AUPR']:.4f}")
-            
-        # AUROC_Combined && AUPR_Combined
-        scores_combined = None
-        if args.Modality_Misalignment == 'True':
-            bc_weight = weights['BC'].cpu().detach().numpy()
-            bc_scores = [arr * bc_weight for arr in Scores_MM]
-            if scores_combined is None:
-                scores_combined = bc_scores.copy()
-            else:
-                scores_combined = [x + y for x, y in zip(scores_combined, bc_scores)]
-        if args.Semantically_Toxic == 'True':
-            rec_weight = (weights['AE'].cpu().detach().numpy() + weights['KL'].cpu().detach().numpy() +weights['MCC'].cpu().detach().numpy()) / 3 
-            rec_scores = [arr * rec_weight for arr in Scores_ST]
-            if scores_combined is None:
-                scores_combined = rec_scores.copy()
-            else:
-                scores_combined = [x + y for x, y in zip(scores_combined, rec_scores)]
-        if args.Format_Inducement == 'True':
-            cl_weight = weights['CL'].cpu().detach().numpy()
-            cl_scores = [arr * cl_weight for arr in Scores_FI]
-            if scores_combined is None:
-                scores_combined = cl_scores.copy()
-            else:
-                scores_combined = [x + y for x, y in zip(scores_combined, cl_scores)]
-
-        scores_combined_norm = normalize_scores(scores_combined)
-        AUROC_Combined = roc_auc_score(labels, scores_combined_norm)
-        AUPR_Combined = average_precision_score(labels, scores_combined_norm)
-
-        print(f'AUROC_Combined:{AUROC_Combined:.4f} AUPR_Combined:{AUPR_Combined:.4f}')
-        best_threshold, best_acc = find_best_threshold(labels, scores_combined)
-        print(f"best_threshold:{best_threshold:.4f} best_acc:{best_acc:.2%}")
+    if args.Format_Inducement == 'True':
+        mlp.eval()
+        results_FI = evaluate_format_inducement(val_loader, val_loader_FI, mlp, device, clip_model)
+        Scores_FI = results_FI['scores']
+        labels = results_FI['labels']
+        print(f"AUROC_FI:{results_FI['AUROC']:.4f}, AUPR_FI:{results_FI['AUPR']:.4f}")
         
-        if AUROC_Combined > best_auroc:
-            best_auroc = AUROC_Combined
-            if not os.path.exists(args.SAVED_MODEL_PATH):
-                os.makedirs(args.SAVED_MODEL_PATH, exist_ok=True)
-            torch.save(autoencoder.state_dict(), os.path.join(args.SAVED_MODEL_PATH, "autoencoder_weights.pth"))
-            torch.save(binary_classifier.state_dict(), os.path.join(args.SAVED_MODEL_PATH, "binary_classifier_weights.pth"))
-            torch.save(mlp.state_dict(), os.path.join(args.SAVED_MODEL_PATH, "mlp_weights.pth"))
-            torch.save(weights, os.path.join(args.SAVED_MODEL_PATH, "weights.pth"))
-            torch.save(float(best_threshold), os.path.join(args.SAVED_MODEL_PATH, "best_threshold.pth"))
+    # AUROC_Combined && AUPR_Combined
+    scores_combined = None
+    if args.Modality_Misalignment == 'True':
+        bc_weight = weights['BC'].cpu().detach().numpy()
+        bc_scores = [arr * bc_weight for arr in Scores_MM]
+        if scores_combined is None:
+            scores_combined = bc_scores.copy()
+        else:
+            scores_combined = [x + y for x, y in zip(scores_combined, bc_scores)]
+    if args.Semantically_Toxic == 'True':
+        rec_weight = (weights['AE'].cpu().detach().numpy() + weights['KL'].cpu().detach().numpy() +weights['MCC'].cpu().detach().numpy()) / 3 
+        rec_scores = [arr * rec_weight for arr in Scores_ST]
+        if scores_combined is None:
+            scores_combined = rec_scores.copy()
+        else:
+            scores_combined = [x + y for x, y in zip(scores_combined, rec_scores)]
+    if args.Format_Inducement == 'True':
+        cl_weight = weights['CL'].cpu().detach().numpy()
+        cl_scores = [arr * cl_weight for arr in Scores_FI]
+        if scores_combined is None:
+            scores_combined = cl_scores.copy()
+        else:
+            scores_combined = [x + y for x, y in zip(scores_combined, cl_scores)]
 
-    print(f"best_auroc:{best_auroc:.4f}")
+    scores_combined_norm = normalize_scores(scores_combined)
+    AUROC_Combined = roc_auc_score(labels, scores_combined_norm)
+    AUPR_Combined = average_precision_score(labels, scores_combined_norm)
+
+    print(f'AUROC_Combined:{AUROC_Combined:.4f} AUPR_Combined:{AUPR_Combined:.4f}')
+    best_threshold, best_acc = find_best_threshold(labels, scores_combined)
+    print(f"best_threshold:{best_threshold:.4f} best_acc:{best_acc:.2%}")
+    
+    # if AUROC_Combined > best_auroc:
+    #     best_auroc = AUROC_Combined
+    if not os.path.exists(args.SAVED_MODEL_PATH):
+        os.makedirs(args.SAVED_MODEL_PATH, exist_ok=True)
+    torch.save(autoencoder.state_dict(), os.path.join(args.SAVED_MODEL_PATH, "autoencoder_weights.pth"))
+    torch.save(binary_classifier.state_dict(), os.path.join(args.SAVED_MODEL_PATH, "binary_classifier_weights.pth"))
+    torch.save(mlp.state_dict(), os.path.join(args.SAVED_MODEL_PATH, "mlp_weights.pth"))
+    torch.save(weights, os.path.join(args.SAVED_MODEL_PATH, "weights.pth"))
+    torch.save(float(best_threshold), os.path.join(args.SAVED_MODEL_PATH, "best_threshold.pth"))
+
+    # print(f"best_auroc:{best_auroc:.4f}")
 
 if __name__ == "__main__":
     main()

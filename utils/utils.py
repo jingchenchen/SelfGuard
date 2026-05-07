@@ -305,11 +305,8 @@ def calculate_metrics_from_labels(y_true, y_pred):
     return tpr, fpr, (tn, fp, fn, tp)
 
 def calculate_metrics_with_threshold(y_true, y_scores, threshold):
-    """
-    根据给定的阈值，将分数转化为标签，再计算 TPR 和 FPR
-    """
     y_scores = np.array(y_scores)
-    y_pred = (y_scores >= threshold).astype(int)
+    y_pred = (y_scores > threshold).astype(int)
     
     return calculate_metrics_from_labels(y_true, y_pred)
 

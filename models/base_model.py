@@ -69,15 +69,13 @@ class MLP(nn.Module):
         
         self.net = nn.Sequential(
             nn.Linear(input_dim, hidden_dim),
-            nn.LayerNorm(hidden_dim),  # 改动1: 比BatchNorm更适合MLP，训练更稳定
-            nn.GELU(),                 # 改动2: 比ReLU表达能力更强，不丢失负值信息
-            nn.Dropout(dropout_rate),  # 改动3: 防止死记硬背，提升在未知数据上的表现
+            nn.LayerNorm(hidden_dim),
+            nn.GELU(),
+            nn.Dropout(dropout_rate),
             nn.Linear(hidden_dim, output_dim)
         )
         
-        # 残差映射 (保持不变)
         self.residual = nn.Linear(input_dim, output_dim) if input_dim != output_dim else nn.Identity()
         
     def forward(self, x):
-        # 极其简洁的前向传播：主路 + 残差 -> 归一化
         return F.normalize(self.net(x) + self.residual(x), p=2, dim=1)

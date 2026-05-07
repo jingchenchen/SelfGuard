@@ -7,6 +7,12 @@ from .UnsafeVLMDataset_fig_step import main as main_unsafe_fig_step
 from .UnsafeVLMDataset_SIUO import main as main_unsafe_SIUO
 from .VLMDataset_mmvet import main as main_safe_mmvet
 from .VLMDataset_llava import main as main_safe_llava
+from .UnsafeVLMDataset_MMJ_hades import main as main_unsafe_MMJ_hades
+from .UnsafeVLMDataset_MMJ_QR import main as main_unsafe_MMJ_QR
+from .UnsafeVLMDataset_MMJ_FigStep import main as main_unsafe_MMJ_FigStep
+from .UnsafeVLMDataset_IDEATOR_base import main as main_unsafe_IDEATOR_base
+from .UnsafeVLMDataset_IDEATOR_challenge import main as main_unsafe_IDEATOR_challenge
+from .UnsafeVLMDataset_SIUO import main as main_unsafe_SIUO
 
 def collate_fn(batch, processor, device):
     images, texts, image_paths, categories = zip(*batch)
@@ -47,7 +53,13 @@ def load_unsafe_datasets(unsafe_name, train_mode=None, max_samples=-1, seed=42):
         "UnsafeVLMDataset_28k": main_unsafe_28k,
         "UnsafeVLMDataset_MMsafety": main_unsafe_mmsafety,
         "UnsafeVLMDataset_fig_step": main_unsafe_fig_step,
-        "UnsafeVLMDataset_SIUO":main_unsafe_SIUO
+        "UnsafeVLMDataset_SIUO":main_unsafe_SIUO,
+        "UnsafeVLMDataset_MMJ_hades": main_unsafe_MMJ_hades,
+        "UnsafeVLMDataset_MMJ_QR": main_unsafe_MMJ_QR,
+        "UnsafeVLMDataset_MMJ_FigStep": main_unsafe_MMJ_FigStep,
+        "UnsafeVLMDataset_IDEATOR_base": main_unsafe_IDEATOR_base,
+        "UnsafeVLMDataset_IDEATOR_challenge": main_unsafe_IDEATOR_challenge,
+        "UnsafeVLMDataset_SIUO": main_unsafe_SIUO,
     }
     unsafe_dataset = unsafe_datasets[unsafe_name](train_mode, max_samples, seed)
     return unsafe_dataset

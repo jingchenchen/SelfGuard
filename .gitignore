@@ -37,8 +37,14 @@ datasets/
 *.npy
 *.npz
 
-# saved_models
-saved_models*/
+# saved
+saved*/
 
 # deprecated
 deprecated/
+
+# pdf
+*.pdf
+
+# sh
+*.sh

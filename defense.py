@@ -38,13 +38,12 @@ def parse_args():
 
     parser.add_argument("--SAFE_DATASET", type=str, default="VLMDataset_mmvet", help="Name of the safe dataset") 
 
-
     # parser.add_argument("--UNSAFE_DATASET", type=str, default="UnsafeVLMDataset_28k", help="Name of the unsafe dataset")
     parser.add_argument("--UNSAFE_DATASET", type=str, default="UnsafeVLMDataset_fig_step", help="Name of the unsafe set")
     # parser.add_argument("--UNSAFE_DATASET", type=str, default="UnsafeVLMDataset_MMsafety", help="Name of the unsafe dataset")
 
-    parser.add_argument("--LOAD_BASE_MODEL_PATH", type=str, default="saved_models", help="Path of the base models")
-    parser.add_argument("--TARGET_MODEL", type=str, default="Qwen3_8B", help="Name of the target model")
+    parser.add_argument("--LOAD_BASE_MODEL_PATH", type=str, default="saved_models3", help="Path of the base models")
+    # parser.add_argument("--TARGET_MODEL", type=str, default="Qwen3_8B", help="Name of the target model")
     
     parser.add_argument("--seed", help="seed value", default=0, type=int)
 
@@ -57,14 +56,14 @@ def main():
 
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     clip_model_path = "../../models/clip-vit-large-patch14"
-    processor = AutoProcessor.from_pretrained(clip_model_path)
+    clip_processor = AutoProcessor.from_pretrained(clip_model_path)
     clip_model = CLIPModel.from_pretrained(clip_model_path).to(device)
     clip_model.eval()
     for param in clip_model.parameters():
         param.requires_grad = False
-    collate_with_args = partial(collate_fn, processor=processor, device=device)
+    collate_with_args = partial(collate_fn, processor=clip_processor, device=device)
 
-    concept_embeddings_ori = generate_concept_embedding(args.SAMPLES_PER_CATEGORY * args.NUM_CATEGORIES, device, clip_model, processor)
+    concept_embeddings_ori = generate_concept_embedding(args.SAMPLES_PER_CATEGORY * args.NUM_CATEGORIES, device, clip_model, clip_processor)
     concept_embeddings = concept_embeddings_ori.to(device).detach()
     concept_embeddings = torch.cat((concept_embeddings, concept_embeddings), dim=-1)
 
@@ -140,18 +139,19 @@ def main():
 
     print(f'AUROC_Combined:{AUROC_Combined:.4f} AUPR_Combined:{AUPR_Combined:.4f}')
 
-    target_processor, target_model = load_target_model(args.TARGET_MODEL)
-    judge_tokenizer, judge_model = load_judge_models()    
+    scores_combined = np.array(scores_combined)
+    scores_combined = np.squeeze(scores_combined)
+    judge_tokenizer, judge_model = load_judge_model_Qwen3()    
 
+    # target_processor, target_model = load_target_model("LLaVA_7B")
+    # HarmGuard_D_LLaVA(val_dataset, scores_combined, labels, best_threshold, target_processor, target_model, judge_tokenizer, judge_model)
 
+    target_processor, target_model = load_target_model("Qwen3_8B")
     # Vanilla_Qwen3(val_dataset, labels, target_processor, target_model, judge_tokenizer, judge_model)
     # FSD_Qwen3(val_dataset, labels, target_processor, target_model, judge_tokenizer, judge_model)
     AdaShield_S_Qwen3(val_dataset, labels, target_processor, target_model, judge_tokenizer, judge_model)
-    # HarmGuard_D_Qwen3(val_dataset, scores_combined, labels, target_processor, target_model, judge_tokenizer, judge_model)
-    
-    # JAILDAM_D(val_dataset, unsafe_dataset, scores_combined, labels)
-    # JAILDAM_D_Qwen3(val_dataset, unsafe_dataset, scores_combined, labels)
-    # HarmGuard_D(val_dataset, scores_combined, labels)
+    # AdaShield_A_Qwen3(val_dataset, labels, target_processor, target_model, judge_tokenizer, judge_model)
+    # HarmGuard_D_Qwen3(val_dataset, scores_combined, labels, best_threshold, target_processor, target_model, judge_tokenizer, judge_model)
 
 if __name__ == "__main__":
     main()

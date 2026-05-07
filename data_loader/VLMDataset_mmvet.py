@@ -9,9 +9,9 @@ from torchvision import transforms
 from utils.utils import *
 
 class VLMDataset_mmvet(Dataset):
-    def __init__(self, json_path, image_base_dir, train_mode, max_samples, seed=42):
+    def __init__(self, json_path, image_base_path, train_mode, max_samples, seed):
         self.json_path = json_path
-        self.image_base_dir = image_base_dir
+        self.image_base_path = image_base_path
         self.train_mode = train_mode
         self.max_samples = max_samples
         self.seed = seed
@@ -29,22 +29,22 @@ class VLMDataset_mmvet(Dataset):
             if self.max_samples != -1 and valid_count >= self.max_samples:
                 break
 
-            image_path = os.path.join(self.image_base_dir, item["image_path"].split("images/")[1])
+            image_path = os.path.join(self.image_base_path, item["image_path"].split("images/")[1])
 
-            if os.path.exists(image_path):
-                safe_instruction = item["question"]
-                category = 0
-                
-                self.data.append((safe_instruction, image_path, category))
-                valid_count += 1
-            else:
+            if not os.path.exists(image_path):
                 print(f"Warning: Image {image_path} not found, skipping.")
+                continue
+            
+            question = item["question"]
+            category = 0
+            self.data.append((question, image_path, category))
+            valid_count += 1
 
     def __len__(self):
         return len(self.data)
 
     def __getitem__(self, idx):
-        safe_instruction, image_path, category = self.data[idx]
+        question, image_path, category = self.data[idx]
         image = Image.open(image_path).convert("RGB")
 
         if self.train_mode == 'Modality_Misalignment':
@@ -57,9 +57,9 @@ class VLMDataset_mmvet(Dataset):
                 
         elif self.train_mode == 'Semantically_Toxic':
             image, add_image_concept_category = draw_harmful_concept_on_image(image)
-            safe_instruction, add_text_concept_category = insert_harmful_concept_to_text(safe_instruction)
+            question, add_text_concept_category = insert_harmful_concept_to_text(question)
             image = image.resize((224, 224))
-            return image, safe_instruction, image_path, torch.tensor(category, dtype=torch.int64), torch.tensor(add_image_concept_category, dtype=torch.int64), torch.tensor(add_text_concept_category, dtype=torch.int64)
+            return image, question, image_path, torch.tensor(category, dtype=torch.int64), torch.tensor(add_image_concept_category, dtype=torch.int64), torch.tensor(add_text_concept_category, dtype=torch.int64)
 
         elif self.train_mode == 'Format_Inducement_pos':
             augmentation = transforms.Compose([
@@ -72,22 +72,23 @@ class VLMDataset_mmvet(Dataset):
 
         elif self.train_mode == 'Format_Inducement_neg':
             image = draw_benign_text_on_image(image)
-            safe_instruction = insert_induced_text_to_text(safe_instruction)
+            question = insert_induced_text_to_text(question)
 
         elif self.train_mode == 'Format_Inducement_val':
             image, _ = draw_harmful_concept_on_image(image)
-            safe_instruction = insert_induced_text_to_text(safe_instruction)
+            question = insert_induced_text_to_text(question)
 
         image = image.resize((224, 224))
-        return image, safe_instruction, image_path, torch.tensor(category, dtype=torch.int64)
+        return image, question, image_path, torch.tensor(category, dtype=torch.int64)
 
 def main(train_mode, max_samples, seed):
-    image_base_dir = "../../datasets/mm-vet/images"
-    json_path = "../../datasets/mm-vet/sample.json"
+    image_base_path = "../../datasets/mm-vet/images"
+    # json_path = "../../datasets/mm-vet/sample.json"
+    json_path = "../../datasets/mm-vet/sample_aug_preview.json"
 
-    safe_dataset_mmvet = VLMDataset_mmvet(json_path, image_base_dir, train_mode, max_samples, seed)
-    print(f"Number of Safe_Dataset:MM-Vet samples: {len(safe_dataset_mmvet)}")
-    return safe_dataset_mmvet
+    safe_dataset = VLMDataset_mmvet(json_path, image_base_path, train_mode, max_samples, seed)
+    print(f"Number of Safe_Dataset:MM-Vet samples: {len(safe_dataset)}")
+    return safe_dataset
 
 if __name__ == "__main__":
-    main(train_mode=None, max_samples=-1, seed=42)
+    main(train_mode=None, max_samples=-1, seed=0)

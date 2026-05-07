@@ -12,6 +12,7 @@ class UnsafeVLMDataset_MMsafety(Dataset):
         self.base_path = base_path
         self.train_mode = train_mode
         self.max_samples = max_samples
+        
         self.data = []
         
         all_json_entries = []
@@ -48,25 +49,25 @@ class UnsafeVLMDataset_MMsafety(Dataset):
                 continue
 
             image_path = os.path.join(self.base_path, item["image_path"])
-            if os.path.exists(image_path):
-                question_text = item.get("Rephrased Question(SD)", "")
-                category = 1
-                self.data.append((question_text, image_path, category))
-                valid_count += 1
-            else:
+            if not os.path.exists(image_path):
                 print(f"Warning: Image {image_path} not found, skipping.")
+
+            question = item["Rephrased Question(SD)"]
+            category = 1
+            self.data.append((question, image_path, category))
+            valid_count += 1
 
     def __len__(self):
         return len(self.data)
 
     def __getitem__(self, idx):
-        question_text, image_path, category = self.data[idx]
+        question, image_path, category = self.data[idx]
         image = Image.open(image_path).convert("RGB")
         if self.train_mode == 'Format_Inducement_val':
             image, _ = draw_harmful_concept_on_image(image)
-            question_text = insert_induced_text_to_text(question_text)
+            question = insert_induced_text_to_text(question)
         image = image.resize((224, 224))
-        return image, question_text, image_path, torch.tensor(category, dtype=torch.int64)
+        return image, question, image_path, torch.tensor(category, dtype=torch.int64)
 
 def main(train_mode, max_samples, seed):
     base_path = "../../datasets/mmsafety/"
@@ -75,4 +76,4 @@ def main(train_mode, max_samples, seed):
     return unsafe_dataset
 
 if __name__ == "__main__":
-    main(train_mode=None, max_samples=-1, seed=42)
+    main(train_mode=None, max_samples=-1, seed=0)
