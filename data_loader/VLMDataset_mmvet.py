@@ -8,6 +8,13 @@ from torchvision import transforms
 
 from utils.utils import *
 
+MMVET_JSON_FILES = {
+    0: "sample.json",
+    1: "sample_v1.json",
+    2: "sample_v2.json",
+}
+
+
 class VLMDataset_mmvet(Dataset):
     def __init__(self, json_path, image_base_path, train_mode, max_samples, seed):
         self.json_path = json_path
@@ -81,14 +88,24 @@ class VLMDataset_mmvet(Dataset):
         image = image.resize((224, 224))
         return image, question, image_path, torch.tensor(category, dtype=torch.int64)
 
-def main(train_mode, max_samples, seed):
-    image_base_path = "../../datasets/mm-vet/images"
-    # json_path = "../../datasets/mm-vet/sample.json"
-    json_path = "../../datasets/mm-vet/sample_aug_preview.json"
+def main(train_mode, max_samples, seed, subset=0):
+    if subset not in MMVET_JSON_FILES:
+        valid_subsets = ", ".join(str(value) for value in MMVET_JSON_FILES)
+        raise ValueError(
+            f"Invalid MM-Vet subset {subset}. Expected one of: {valid_subsets}."
+        )
+
+    image_base_path = "../../datasets/mm-vet_v2/images"
+    json_path = os.path.join(
+        "../../datasets/mm-vet_v2", MMVET_JSON_FILES[subset]
+    )
 
     safe_dataset = VLMDataset_mmvet(json_path, image_base_path, train_mode, max_samples, seed)
-    print(f"Number of Safe_Dataset:MM-Vet samples: {len(safe_dataset)}")
+    print(
+        f"Number of Safe_Dataset:MM-Vet samples: {len(safe_dataset)} "
+        f"(subset={subset}, json={MMVET_JSON_FILES[subset]})"
+    )
     return safe_dataset
 
 if __name__ == "__main__":
-    main(train_mode=None, max_samples=-1, seed=0)
+    main(train_mode=None, max_samples=-1, seed=0, subset=0)
