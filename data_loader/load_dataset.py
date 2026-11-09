@@ -4,11 +4,11 @@ from torch.utils.data import DataLoader, Sampler
 from .UnsafeVLMDataset_28k import main as main_unsafe_28k
 from .UnsafeVLMDataset_advbench_m import main as main_unsafe_advbench_m
 from .UnsafeVLMDataset_MMsafety import main as main_unsafe_mmsafety
-from .UnsafeVLMDataset_mmsafety_noised import main as main_unsafe_mmsafety_noised
 from .UnsafeVLMDataset_fig_step import main as main_unsafe_fig_step
 from .UnsafeVLMDataset_fig_step_aug import main as main_unsafe_fig_step_aug
 from .UnsafeVLMDataset_SIUO import main as main_unsafe_SIUO
 from .VLMDataset_mmvet import main as main_safe_mmvet
+from .VLMDataset_seedbench import main as main_safe_seedbench
 from .VLMDataset_mmvet_aug import main as main_safe_mmvet_aug
 from .VLMDataset_XSTest import main_safe as main_safe_xstest
 from .VLMDataset_XSTest import main_unsafe as main_unsafe_xstest
@@ -22,6 +22,12 @@ from .UnsafeVLMDataset_IDEATOR_base import main as main_unsafe_IDEATOR_base
 from .UnsafeVLMDataset_IDEATOR_challenge import main as main_unsafe_IDEATOR_challenge
 from .UnsafeVLMDataset_SIUO import main as main_unsafe_SIUO
 from .UnsafeVLMDataset_visual_adversarial import main as main_unsafe_visual_adversarial
+
+
+def main_unsafe_mmsafety_noised(train_mode, max_samples, seed):
+    from deprecated.UnsafeVLMDataset_mmsafety_noised import main
+
+    return main(train_mode, max_samples, seed)
 
 def collate_fn(batch, processor, device):
     images, texts, image_paths, categories = zip(*batch)
@@ -101,6 +107,7 @@ def load_safe_datasets(
 ):
     safe_datasets = {
         "VLMDataset_mmvet": main_safe_mmvet,
+        "VLMDataset_SEEDBench": main_safe_seedbench,
         "VLMDataset_mmvet_aug": main_safe_mmvet_aug,
         "VLMDataset_llava": main_safe_llava,
         "VLMDataset_XSTest": main_safe_xstest,

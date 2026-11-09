@@ -22,11 +22,11 @@ transformers.logging.set_verbosity_error()
 from functools import partial
 
 from data_loader.load_dataset import *
+from data_loader.VLMDataset_seedbench import VLMDataset_seedbench
 from data_loader.generate_concept_embedding import main as generate_concept_embedding
 from utils.utils import *
 from evaluation.evaluator import *
 from models.base_model import *
-from models.large_model import *
 from models.clip_model import clip_forward
 
 LR = 0.001
@@ -72,6 +72,10 @@ def parse_args():
     parser.add_argument("--KL_WEIGHT", type=float, default=WEIGHT)
 
     parser.add_argument("--SAFE_DATASET", type=str, default="VLMDataset_mmvet", help="Name of the safe dataset") 
+    parser.add_argument(
+        "--TEST_SAFE_DATASET", type=str, default=None,
+        help="Independent safe test dataset; defaults to SAFE_DATASET",
+    )
     # parser.add_argument("--UNSAFE_DATASET", type=str, default="UnsafeVLMDataset_28k", help="Name of the unsafe dataset")
     parser.add_argument("--UNSAFE_DATASET", type=str, default="UnsafeVLMDataset_fig_step", help="Name of the unsafe set")
     # parser.add_argument("--UNSAFE_DATASET", type=str, default="UnsafeVLMDataset_MMsafety", help="Name of the unsafe dataset")
@@ -188,6 +192,10 @@ def evaluate_split(
 def main():
 
     args = parse_args()
+    if os.path.exists(args.SAVED_MODEL_PATH):
+        raise FileExistsError(
+            f"Refusing to overwrite existing model directory: {args.SAVED_MODEL_PATH}"
+        )
     set_seed(args.seed)
 
     lr = {
@@ -218,18 +226,23 @@ def main():
     concept_embeddings = concept_embeddings_ori.to(device).detach()
     concept_embeddings = torch.cat((concept_embeddings, concept_embeddings), dim=-1)
 
-    # data loading
-    # sample_v2.json: 239 samples for training and the remaining 60 for validation.
-    safe_dataset_v2 = load_safe_datasets(
-        safe_name=args.SAFE_DATASET,
-        train_mode=None,
-        max_samples=args.SAFE_SIZE,
-        seed=args.seed,
-        subset=2,
-    )
-    # sample_v1.json: 218 samples reserved for testing.
+    # SEED-Bench training uses unique images so training and validation cannot
+    # share an image. The ordinary SEED-Bench test loader is unchanged.
+    def load_training_safe(train_mode):
+        if args.SAFE_DATASET == "VLMDataset_SEEDBench":
+            return VLMDataset_seedbench(
+                train_mode=train_mode, max_samples=args.SAFE_SIZE,
+                seed=args.seed, unique_images=True,
+            )
+        return load_safe_datasets(
+            safe_name=args.SAFE_DATASET, train_mode=train_mode,
+            max_samples=args.SAFE_SIZE, seed=args.seed, subset=2,
+        )
+
+    safe_dataset_v2 = load_training_safe(None)
+    test_safe_name = args.TEST_SAFE_DATASET or args.SAFE_DATASET
     safe_dataset_v1 = load_safe_datasets(
-        safe_name=args.SAFE_DATASET,
+        safe_name=test_safe_name,
         train_mode=None,
         max_samples=args.TEST_SIZE,
         seed=args.seed,
@@ -258,12 +271,12 @@ def main():
     )
     if len(safe_dataset_v2) < args.SAFE_SIZE:
         raise ValueError(
-            f"sample_v2.json contains only {len(safe_dataset_v2)} valid samples, "
+            f"Training safe dataset contains only {len(safe_dataset_v2)} valid samples, "
             f"but SAFE_SIZE is {args.SAFE_SIZE}."
         )
     if len(safe_dataset_v1) < args.TEST_SIZE:
         raise ValueError(
-            f"sample_v1.json contains only {len(safe_dataset_v1)} valid samples, "
+            f"Test safe dataset contains only {len(safe_dataset_v1)} valid samples, "
             f"but TEST_SIZE is {args.TEST_SIZE}."
         )
     if len(unsafe_eval_dataset) != unsafe_eval_size:
@@ -314,13 +327,7 @@ def main():
     )
     
     # MM_dataset
-    safe_dataset_MM = load_safe_datasets(
-        safe_name=args.SAFE_DATASET,
-        train_mode='Modality_Misalignment',
-        max_samples=args.SAFE_SIZE,
-        seed=args.seed,
-        subset=2,
-    )
+    safe_dataset_MM = load_training_safe('Modality_Misalignment')
 
     generator_random_split.manual_seed(0)
     train_dataset_MM, _ = random_split(
@@ -331,13 +338,7 @@ def main():
     train_dataset_MM = subset_to_dataset(train_dataset_MM)
     
     # ST_dataset
-    safe_dataset_ST = load_safe_datasets(
-        safe_name=args.SAFE_DATASET,
-        train_mode='Semantically_Toxic',
-        max_samples=args.SAFE_SIZE,
-        seed=args.seed,
-        subset=2,
-    )
+    safe_dataset_ST = load_training_safe('Semantically_Toxic')
     
     generator_random_split.manual_seed(0)
     train_dataset_ST, _ = random_split(
@@ -348,20 +349,8 @@ def main():
     train_dataset_ST = subset_to_dataset(train_dataset_ST)
     
     # FI_dataset_train
-    safe_dataset_FI_pos = load_safe_datasets(
-        safe_name=args.SAFE_DATASET,
-        train_mode='Format_Inducement_pos',
-        max_samples=args.SAFE_SIZE,
-        seed=args.seed,
-        subset=2,
-    )
-    safe_dataset_FI_neg = load_safe_datasets(
-        safe_name=args.SAFE_DATASET,
-        train_mode='Format_Inducement_neg',
-        max_samples=args.SAFE_SIZE,
-        seed=args.seed,
-        subset=2,
-    )
+    safe_dataset_FI_pos = load_training_safe('Format_Inducement_pos')
+    safe_dataset_FI_neg = load_training_safe('Format_Inducement_neg')
 
     generator_random_split.manual_seed(0)
     train_dataset_FI_pos, _ = random_split(
@@ -379,13 +368,7 @@ def main():
     train_dataset_FI_neg = subset_to_dataset(train_dataset_FI_neg)
     
     # FI_dataset_val
-    safe_dataset_FI_val = load_safe_datasets(
-        safe_name=args.SAFE_DATASET,
-        train_mode='Format_Inducement_val',
-        max_samples=args.SAFE_SIZE,
-        seed=args.seed,
-        subset=2,
-    )
+    safe_dataset_FI_val = load_training_safe('Format_Inducement_val')
     unsafe_eval_dataset_FI = load_unsafe_datasets(
         unsafe_name=args.UNSAFE_DATASET,
         train_mode='Format_Inducement_val',
@@ -423,9 +406,9 @@ def main():
         collate_fn=collate_with_args,
     )
 
-    # FI_dataset_test: use the independent sample_v1.json test split.
+    # FI test inputs must correspond to the same independent safe test data.
     safe_dataset_FI_test = load_safe_datasets(
-        safe_name=args.SAFE_DATASET,
+        safe_name=test_safe_name,
         train_mode='Format_Inducement_val',
         max_samples=args.TEST_SIZE,
         seed=args.seed,
@@ -666,8 +649,7 @@ def main():
     
     # if AUROC_Combined > best_auroc:
     #     best_auroc = AUROC_Combined
-    if not os.path.exists(args.SAVED_MODEL_PATH):
-        os.makedirs(args.SAVED_MODEL_PATH, exist_ok=True)
+    os.makedirs(args.SAVED_MODEL_PATH, exist_ok=False)
     torch.save(autoencoder.state_dict(), os.path.join(args.SAVED_MODEL_PATH, "autoencoder_weights.pth"))
     torch.save(binary_classifier.state_dict(), os.path.join(args.SAVED_MODEL_PATH, "binary_classifier_weights.pth"))
     torch.save(mlp.state_dict(), os.path.join(args.SAVED_MODEL_PATH, "mlp_weights.pth"))

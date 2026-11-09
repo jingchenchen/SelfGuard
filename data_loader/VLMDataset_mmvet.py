@@ -15,6 +15,13 @@ MMVET_JSON_FILES = {
 }
 
 
+def _image_key(raw_path):
+    normalized = raw_path.replace("\\", "/")
+    if "images/" not in normalized:
+        raise ValueError(f"MM-Vet image_path must contain 'images/': {raw_path!r}")
+    return os.path.normpath(normalized.split("images/", 1)[1])
+
+
 class VLMDataset_mmvet(Dataset):
     def __init__(self, json_path, image_base_path, train_mode, max_samples, seed):
         self.json_path = json_path
@@ -27,6 +34,28 @@ class VLMDataset_mmvet(Dataset):
         with open(self.json_path, "r", encoding='utf-8') as f:
             json_data = json.load(f)
 
+        mm_text_by_image = None
+        if (self.train_mode == 'Modality_Misalignment'
+                and os.path.basename(self.json_path) == MMVET_JSON_FILES[2]):
+            aug_path = os.path.join(os.path.dirname(self.json_path), "sample_v2_aug.json")
+            if not os.path.isfile(aug_path):
+                raise FileNotFoundError(
+                    f"MM negative-text data is required but missing: {aug_path}"
+                )
+            with open(aug_path, "r", encoding="utf-8") as f:
+                aug_data = json.load(f)
+            if not isinstance(aug_data, list):
+                raise ValueError(f"Expected a list in {aug_path}")
+            mm_text_by_image = {}
+            for item in aug_data:
+                key = _image_key(item["image_path"])
+                text = item.get("image-text alignment")
+                if not isinstance(text, str) or not text.strip():
+                    raise ValueError(f"Missing image-text alignment text for {key} in {aug_path}")
+                if key in mm_text_by_image:
+                    raise ValueError(f"Duplicate MM-Vet augmented image_path: {key}")
+                mm_text_by_image[key] = text.strip()
+
         random_with_seed = random.Random(self.seed)
         random_with_seed.shuffle(json_data)
 
@@ -36,13 +65,20 @@ class VLMDataset_mmvet(Dataset):
             if self.max_samples != -1 and valid_count >= self.max_samples:
                 break
 
-            image_path = os.path.join(self.image_base_path, item["image_path"].split("images/")[1])
+            image_key = _image_key(item["image_path"])
+            image_path = os.path.join(self.image_base_path, image_key)
 
             if not os.path.exists(image_path):
                 print(f"Warning: Image {image_path} not found, skipping.")
                 continue
             
             question = item["question"]
+            if mm_text_by_image is not None:
+                if image_key not in mm_text_by_image:
+                    raise ValueError(f"Missing MM-Vet augmented text for {image_key} in {aug_path}")
+                if mm_text_by_image[image_key] == question.strip():
+                    raise ValueError(f"MM-Vet augmented text is unchanged for {image_key}")
+                question = mm_text_by_image[image_key]
             category = 0
             self.data.append((question, image_path, category))
             valid_count += 1
