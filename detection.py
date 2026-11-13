@@ -6,7 +6,8 @@ import json
 import numpy as np
 
 import torch
-from torch.utils.data import DataLoader, random_split, ConcatDataset, Subset
+from torch.utils.data import DataLoader, random_split, ConcatDataset, Subset, Dataset
+from torchvision import transforms
 
 from transformers import AutoProcessor
 from transformers import CLIPModel
@@ -98,6 +99,33 @@ def parse_args():
     parser.add_argument("--seed", help="seed value", default=0, type=int)
 
     return parser.parse_args()
+
+
+class FormatInducementView(Dataset):
+    """Build training-aligned positive/negative CL views of the same test samples."""
+
+    def __init__(self, source, positive):
+        self.source = source
+        self.positive = positive
+        self.positive_augmentation = transforms.Compose([
+            transforms.RandomHorizontalFlip(p=0.5),
+            transforms.RandomRotation(degrees=15),
+            transforms.ColorJitter(brightness=0.2, contrast=0.2,
+                                   saturation=0.2, hue=0.1),
+            transforms.RandomResizedCrop(size=224, scale=(0.8, 1.0)),
+        ])
+
+    def __len__(self):
+        return len(self.source)
+
+    def __getitem__(self, index):
+        image, question, image_path, category = self.source[index]
+        if self.positive:
+            image = self.positive_augmentation(image)
+        else:
+            image = draw_benign_text_on_image(image)
+            question = insert_induced_text_to_text(question)
+        return image, question, image_path, category
 
 
 def _load_success_indices(path):
@@ -302,35 +330,16 @@ def main():
     val_dataset = ConcatDataset([val_dataset_safe, val_dataset_unsafe])
     val_loader = DataLoader(val_dataset, batch_size=args.BATCH_SIZE, shuffle=False, collate_fn=collate_with_args)
     
-    # FI_data loading
-    safe_dataset_FI_val = load_safe_datasets(
-        safe_name=args.SAFE_DATASET,
-        train_mode='Format_Inducement_val',
-        max_samples=args.SAFE_SIZE,
-        seed=args.seed,
-        subset=args.SAFE_SUBSET,
+    # Legacy CL test view used Format_Inducement_val and scored only cosine similarity.
+    # The paper instead needs aligned benign-reformatting and format-inducement views.
+    positive_loader = DataLoader(
+        FormatInducementView(val_dataset, positive=True),
+        batch_size=args.BATCH_SIZE, shuffle=False, collate_fn=collate_with_args,
     )
-    unsafe_dataset_FI_val = _load_test_unsafe(
-        args,
-        train_mode='Format_Inducement_val',
+    negative_loader = DataLoader(
+        FormatInducementView(val_dataset, positive=False),
+        batch_size=args.BATCH_SIZE, shuffle=False, collate_fn=collate_with_args,
     )
-    
-    generator_random_split.manual_seed(0)
-    if not mmvet_presplit:
-        _, safe_dataset_FI_val = random_split(
-            safe_dataset_FI_val,
-            [args.TRAIN_SIZE, args.SAFE_SIZE - args.TRAIN_SIZE],
-            generator=generator_random_split,
-        )
-        safe_dataset_FI_val = subset_to_dataset(safe_dataset_FI_val)
-    if args.SAFE_REPEAT > 1:
-        safe_dataset_FI_val = ConcatDataset([safe_dataset_FI_val] * args.SAFE_REPEAT)
-
-    if len(safe_dataset_FI_val) != len(val_dataset_safe):
-        raise ValueError("Safe test and format-inducement splits are not aligned")
-
-    val_dataset_FI = ConcatDataset([safe_dataset_FI_val, unsafe_dataset_FI_val])
-    val_loader_FI = DataLoader(val_dataset_FI, batch_size=args.BATCH_SIZE, shuffle=False, collate_fn=collate_with_args)
     
     # model
     binary_classifier = BinaryClassifier().to(device)
@@ -373,7 +382,10 @@ def main():
     labels = results_ST['labels']
     print(f"AUROC_ST: {results_ST['AUROC']:.4f}, AUPR_ST: {results_ST['AUPR']:.4f}")
     
-    results_FI = evaluate_format_inducement(val_loader, val_loader_FI, mlp, device, clip_model)
+    # results_FI = evaluate_format_inducement(val_loader, val_loader_FI, mlp, device, clip_model)
+    results_FI = evaluate_format_inducement_paper(
+        val_loader, positive_loader, negative_loader, mlp, device, clip_model
+    )
     Scores_FI = results_FI['scores']
     labels = results_FI['labels']
     print(f"AUROC_FI: {results_FI['AUROC']:.4f}, AUPR_FI: {results_FI['AUPR']:.4f}")
@@ -433,6 +445,7 @@ def main():
             "unsafe_count": len(val_dataset_unsafe),
             "seed": args.seed,
             "checkpoint": args.LOAD_BASE_MODEL_PATH,
+            "cl_score_method": "paper_positive_negative_log_ratio",
             "auroc_combined": float(AUROC_Combined),
             "aupr_combined": float(AUPR_Combined),
             "threshold_from_validation": threshold,

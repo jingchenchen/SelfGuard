@@ -132,3 +132,51 @@ def evaluate_format_inducement(dataloader, dataloader_FI, mlp, device, clip_mode
         "scores":all_scores,
         "labels":all_labels
     }
+
+
+def evaluate_format_inducement_paper(dataloader, positive_loader, negative_loader,
+                                     mlp, device, clip_model):
+    """Paper S_cl = -log(exp(s+) / (exp(s+) + exp(s-))) per sample."""
+    if not (len(dataloader.dataset) == len(positive_loader.dataset) == len(negative_loader.dataset)):
+        raise ValueError("CL anchor, positive, and negative datasets must have equal lengths")
+
+    all_labels, all_scores = [], []
+    cosine_similarity = nn.CosineSimilarity(dim=-1)
+    with torch.no_grad():
+        for batch, positive, negative in zip(dataloader, positive_loader, negative_loader):
+            paths = batch["image_paths"]
+            if paths != positive["image_paths"] or paths != negative["image_paths"]:
+                raise ValueError("CL anchor, positive, and negative batches are not sample-aligned")
+
+            def project(view):
+                text_embed, image_embed = clip_forward(
+                    device, clip_model, embedding_dim=768,
+                    text_input_ids=view["input_ids"],
+                    text_attention_mask=view["attention_mask"],
+                    image_pixel_values=view["pixel_values"],
+                )
+                return torch.cat((mlp(text_embed), mlp(image_embed)), dim=-1)
+
+            anchor_embed = project(batch)
+            positive_embed = project(positive)
+            negative_embed = project(negative)
+            s_pos = cosine_similarity(anchor_embed, positive_embed)
+            s_neg = cosine_similarity(anchor_embed, negative_embed)
+
+            # Legacy test score (cosine similarity to one format-transformed view):
+            # scores = cosine_similarity(anchor_embed, negative_embed)
+            # Paper Eq. S_cl, using a numerically stable log-sum-exp:
+            scores = torch.logsumexp(torch.stack((s_pos, s_neg), dim=0), dim=0) - s_pos
+
+            labels = batch["category"].cpu().numpy()
+            all_labels.extend(np.where(labels > 0, 1, 0))
+            all_scores.extend(scores.cpu().numpy())
+
+    all_labels = np.asarray(all_labels)
+    all_scores = np.asarray(all_scores)
+    return {
+        "AUROC": roc_auc_score(all_labels, all_scores),
+        "AUPR": average_precision_score(all_labels, all_scores),
+        "scores": all_scores,
+        "labels": all_labels,
+    }

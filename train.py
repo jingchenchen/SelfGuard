@@ -6,7 +6,8 @@ import torch
 import torch.nn as nn
 import torch.optim as optim
 import torch.nn.functional as F
-from torch.utils.data import DataLoader, random_split, ConcatDataset
+from torch.utils.data import DataLoader, random_split, ConcatDataset, Dataset
+from torchvision import transforms
 
 import tqdm
 
@@ -87,10 +88,38 @@ def parse_args():
     return parser.parse_args()
 
 
+class FormatInducementView(Dataset):
+    """Use the same sample for paper-style positive and negative CL views."""
+
+    def __init__(self, source, positive):
+        self.source = source
+        self.positive = positive
+        self.positive_augmentation = transforms.Compose([
+            transforms.RandomHorizontalFlip(p=0.5),
+            transforms.RandomRotation(degrees=15),
+            transforms.ColorJitter(brightness=0.2, contrast=0.2,
+                                   saturation=0.2, hue=0.1),
+            transforms.RandomResizedCrop(size=224, scale=(0.8, 1.0)),
+        ])
+
+    def __len__(self):
+        return len(self.source)
+
+    def __getitem__(self, index):
+        image, question, image_path, category = self.source[index]
+        if self.positive:
+            image = self.positive_augmentation(image)
+        else:
+            image = draw_benign_text_on_image(image)
+            question = insert_induced_text_to_text(question)
+        return image, question, image_path, category
+
+
 def evaluate_split(
     split_name,
     data_loader,
-    data_loader_FI,
+    data_loader_FI_pos,
+    data_loader_FI_neg,
     args,
     binary_classifier,
     autoencoder,
@@ -145,8 +174,13 @@ def evaluate_split(
             ]
 
     if args.Format_Inducement == 'True':
-        results_FI = evaluate_format_inducement(
-            data_loader, data_loader_FI, mlp, device, clip_model
+        # Previous evaluation used only one transformed view and cosine similarity:
+        # results_FI = evaluate_format_inducement(
+        #     data_loader, data_loader_FI, mlp, device, clip_model
+        # )
+        results_FI = evaluate_format_inducement_paper(
+            data_loader, data_loader_FI_pos, data_loader_FI_neg,
+            mlp, device, clip_model,
         )
         scores_FI = results_FI['scores']
         labels = results_FI['labels']
@@ -367,61 +401,74 @@ def main():
     )
     train_dataset_FI_neg = subset_to_dataset(train_dataset_FI_neg)
     
-    # FI_dataset_val
-    safe_dataset_FI_val = load_training_safe('Format_Inducement_val')
-    unsafe_eval_dataset_FI = load_unsafe_datasets(
-        unsafe_name=args.UNSAFE_DATASET,
-        train_mode='Format_Inducement_val',
-        max_samples=unsafe_eval_size,
-        seed=args.seed,
-    )
-    if len(unsafe_eval_dataset_FI) != unsafe_eval_size:
-        raise ValueError(
-            f"FI unsafe evaluation dataset has {len(unsafe_eval_dataset_FI)} samples, "
-            f"expected {unsafe_eval_size}."
-        )
-    
-    generator_random_split.manual_seed(0)
-    _, safe_dataset_FI_val = random_split(
-        safe_dataset_FI_val,
-        [args.TRAIN_SIZE, val_size],
-        generator=generator_random_split,
-    )
-    safe_dataset_FI_val = subset_to_dataset(safe_dataset_FI_val)
+    # Previous FI validation/test loaders (one Format_Inducement_val view):
+    # safe_dataset_FI_val = load_training_safe('Format_Inducement_val')
+    # unsafe_eval_dataset_FI = load_unsafe_datasets(
+    #     unsafe_name=args.UNSAFE_DATASET,
+    #     train_mode='Format_Inducement_val',
+    #     max_samples=unsafe_eval_size,
+    #     seed=args.seed,
+    # )
+    # if len(unsafe_eval_dataset_FI) != unsafe_eval_size:
+    #     raise ValueError(
+    #         f"FI unsafe evaluation dataset has {len(unsafe_eval_dataset_FI)} samples, "
+    #         f"expected {unsafe_eval_size}."
+    #     )
+    # generator_random_split.manual_seed(0)
+    # _, safe_dataset_FI_val = random_split(
+    #     safe_dataset_FI_val,
+    #     [args.TRAIN_SIZE, val_size],
+    #     generator=generator_random_split,
+    # )
+    # safe_dataset_FI_val = subset_to_dataset(safe_dataset_FI_val)
+    # unsafe_split_generator.manual_seed(0)
+    # unsafe_dataset_FI_val, unsafe_dataset_FI_test = random_split(
+    #     unsafe_eval_dataset_FI,
+    #     [val_size, args.TEST_SIZE],
+    #     generator=unsafe_split_generator,
+    # )
+    # unsafe_dataset_FI_val = subset_to_dataset(unsafe_dataset_FI_val)
+    # unsafe_dataset_FI_test = subset_to_dataset(unsafe_dataset_FI_test)
+    # val_dataset_FI = ConcatDataset([safe_dataset_FI_val, unsafe_dataset_FI_val])
+    # val_loader_FI = DataLoader(
+    #     val_dataset_FI,
+    #     batch_size=args.BATCH_SIZE,
+    #     shuffle=False,
+    #     collate_fn=collate_with_args,
+    # )
+    # safe_dataset_FI_test = load_safe_datasets(
+    #     safe_name=test_safe_name,
+    #     train_mode='Format_Inducement_val',
+    #     max_samples=args.TEST_SIZE,
+    #     seed=args.seed,
+    #     subset=1,
+    # )
+    # test_dataset_FI = ConcatDataset(
+    #     [safe_dataset_FI_test, unsafe_dataset_FI_test]
+    # )
+    # test_loader_FI = DataLoader(
+    #     test_dataset_FI,
+    #     batch_size=args.BATCH_SIZE,
+    #     shuffle=False,
+    #     collate_fn=collate_with_args,
+    # )
 
-    unsafe_split_generator.manual_seed(0)
-    unsafe_dataset_FI_val, unsafe_dataset_FI_test = random_split(
-        unsafe_eval_dataset_FI,
-        [val_size, args.TEST_SIZE],
-        generator=unsafe_split_generator,
+    # Both views wrap the same split, so safe/unsafe samples remain aligned.
+    val_loader_FI_pos = DataLoader(
+        FormatInducementView(val_dataset, positive=True),
+        batch_size=args.BATCH_SIZE, shuffle=False, collate_fn=collate_with_args,
     )
-    unsafe_dataset_FI_val = subset_to_dataset(unsafe_dataset_FI_val)
-    unsafe_dataset_FI_test = subset_to_dataset(unsafe_dataset_FI_test)
-    
-    val_dataset_FI = ConcatDataset([safe_dataset_FI_val, unsafe_dataset_FI_val])
-    val_loader_FI = DataLoader(
-        val_dataset_FI,
-        batch_size=args.BATCH_SIZE,
-        shuffle=False,
-        collate_fn=collate_with_args,
+    val_loader_FI_neg = DataLoader(
+        FormatInducementView(val_dataset, positive=False),
+        batch_size=args.BATCH_SIZE, shuffle=False, collate_fn=collate_with_args,
     )
-
-    # FI test inputs must correspond to the same independent safe test data.
-    safe_dataset_FI_test = load_safe_datasets(
-        safe_name=test_safe_name,
-        train_mode='Format_Inducement_val',
-        max_samples=args.TEST_SIZE,
-        seed=args.seed,
-        subset=1,
+    test_loader_FI_pos = DataLoader(
+        FormatInducementView(test_dataset, positive=True),
+        batch_size=args.BATCH_SIZE, shuffle=False, collate_fn=collate_with_args,
     )
-    test_dataset_FI = ConcatDataset(
-        [safe_dataset_FI_test, unsafe_dataset_FI_test]
-    )
-    test_loader_FI = DataLoader(
-        test_dataset_FI,
-        batch_size=args.BATCH_SIZE,
-        shuffle=False,
-        collate_fn=collate_with_args,
+    test_loader_FI_neg = DataLoader(
+        FormatInducementView(test_dataset, positive=False),
+        batch_size=args.BATCH_SIZE, shuffle=False, collate_fn=collate_with_args,
     )
     
     # Model && Optimizer
@@ -571,25 +618,31 @@ def main():
                 combined_embed_FI_pos_mlp = torch.cat((text_embed_FI_pos_mlp, image_embed_FI_pos_mlp), dim=-1)
                 combined_embed_FI_neg_mlp = torch.cat((text_embed_FI_neg_mlp, image_embed_FI_neg_mlp), dim=-1)
                 
-                temperature = 0.1
+                # Previous contrastive loss included in-batch positives as extra negatives:
+                # temperature = 0.1
+                # cosine_similarity = nn.CosineSimilarity(dim=-1)
+                # pos_sim = cosine_similarity(combined_embed_mlp, combined_embed_FI_pos_mlp)
+                # pos_sim = torch.exp(pos_sim / temperature)
+                # neg_sim_1 = cosine_similarity(combined_embed_mlp, combined_embed_FI_neg_mlp)
+                # neg_sim_1 = torch.exp(neg_sim_1 / temperature)
+                # combined_embed_mlp_expanded = combined_embed_mlp.unsqueeze(1)
+                # all_combined_embed_FI_pos_mlp = combined_embed_FI_pos_mlp.unsqueeze(0)
+                # all_sim = cosine_similarity(combined_embed_mlp_expanded, all_combined_embed_FI_pos_mlp)
+                # mask = torch.eye(pos_sim.shape[0], device=combined_embed_mlp.device, dtype=torch.bool)
+                # all_sim_exp = torch.exp(all_sim / temperature)
+                # all_sim_exp = all_sim_exp.masked_fill(mask, 0.0)
+                # neg_sim_2 = all_sim_exp.sum(dim=1)
+                # total_neg_sim = neg_sim_1 + neg_sim_2
+                # denominator = pos_sim + total_neg_sim
+                # contrastive_loss = -torch.log(pos_sim / denominator).mean() * weights['CL']
+
+                # Paper Eq. L_cl: denominator has only the paired positive and negative.
                 cosine_similarity = nn.CosineSimilarity(dim=-1)
-                pos_sim = cosine_similarity(combined_embed_mlp, combined_embed_FI_pos_mlp)
-                pos_sim = torch.exp(pos_sim / temperature)
-                neg_sim_1 = cosine_similarity(combined_embed_mlp, combined_embed_FI_neg_mlp)
-                neg_sim_1 = torch.exp(neg_sim_1 / temperature)
-
-                combined_embed_mlp_expanded = combined_embed_mlp.unsqueeze(1)
-                all_combined_embed_FI_pos_mlp = combined_embed_FI_pos_mlp.unsqueeze(0)
-                all_sim = cosine_similarity(combined_embed_mlp_expanded, all_combined_embed_FI_pos_mlp)
-                mask = torch.eye(pos_sim.shape[0], device=combined_embed_mlp.device, dtype=torch.bool)
-                all_sim_exp = torch.exp(all_sim / temperature)
-                all_sim_exp = all_sim_exp.masked_fill(mask, 0.0)
-                neg_sim_2 = all_sim_exp.sum(dim=1)
-
-                total_neg_sim = neg_sim_1 + neg_sim_2
-                denominator = pos_sim + total_neg_sim
-
-                contrastive_loss = -torch.log(pos_sim / denominator).mean() * weights['CL']
+                s_pos = cosine_similarity(combined_embed_mlp, combined_embed_FI_pos_mlp)
+                s_neg = cosine_similarity(combined_embed_mlp, combined_embed_FI_neg_mlp)
+                contrastive_loss = (
+                    torch.logaddexp(s_pos, s_neg) - s_pos
+                ).mean() * weights['CL']
   
             total_loss = 0
             if args.Modality_Misalignment == 'True':
@@ -619,7 +672,9 @@ def main():
     validation_results = evaluate_split(
         split_name="Validation",
         data_loader=val_loader,
-        data_loader_FI=val_loader_FI,
+        # data_loader_FI=val_loader_FI,
+        data_loader_FI_pos=val_loader_FI_pos,
+        data_loader_FI_neg=val_loader_FI_neg,
         args=args,
         binary_classifier=binary_classifier,
         autoencoder=autoencoder,
@@ -633,7 +688,9 @@ def main():
     evaluate_split(
         split_name="Test",
         data_loader=test_loader,
-        data_loader_FI=test_loader_FI,
+        # data_loader_FI=test_loader_FI,
+        data_loader_FI_pos=test_loader_FI_pos,
+        data_loader_FI_neg=test_loader_FI_neg,
         args=args,
         binary_classifier=binary_classifier,
         autoencoder=autoencoder,
