@@ -59,6 +59,8 @@ deprecated/
 /calibrate_seedbench_fusion.py
 /train_seedbench_text.py
 /neurips_2026.tex
+/README.md
+/requirements.txt
 
 # pdf
 *.pdf
