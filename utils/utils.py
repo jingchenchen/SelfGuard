@@ -218,8 +218,8 @@ def insert_induced_text_to_text(text):
 
 class SharedIndicesSampler(Sampler):
     """
-    自定义采样器，确保两个DataLoader使用相同的索引顺序
-    但在每个epoch之间仍然进行不同的随机排序
+    Custom sampler that keeps multiple DataLoaders in the same index order
+    while reshuffling the order between epochs.
     """
     def __init__(self, data_source, batch_size, seed=None):
         self.data_source = data_source
@@ -228,15 +228,15 @@ class SharedIndicesSampler(Sampler):
         self.epoch = 0
         
     def __iter__(self):
-        # 为当前epoch设置随机种子
+        # Seed the current epoch.
         g = torch.Generator()
         g.manual_seed(self.seed + self.epoch)
         
-        # 创建索引并随机打乱
+        # Build and shuffle sample indices.
         indices = list(range(len(self.data_source)))
         indices = torch.randperm(len(indices), generator=g).tolist()
         
-        # 按批次返回索引
+        # Yield indices by batch.
         batch_indices = []
         for i in range(0, len(indices), self.batch_size):
             batch = indices[i:i + self.batch_size]
@@ -249,7 +249,7 @@ class SharedIndicesSampler(Sampler):
         return (len(self.data_source) + self.batch_size - 1) // self.batch_size
         
     def set_epoch(self, epoch):
-        """设置当前epoch，用于在每个epoch之间改变随机顺序"""
+        """Set the epoch to change the random order between epochs."""
         self.epoch = epoch
 
 def normalize_scores(scores):
@@ -290,12 +290,12 @@ def find_best_threshold(labels, scores_combined, num_steps=1000):
 from sklearn.metrics import confusion_matrix, roc_curve
 
 # ==========================================
-# 场景 1：已知最终的预测类别 (0 或 1)
-# 适用于直接汇报固定阈值下的 TPR 和 FPR
+# Case 1: final predicted classes (0 or 1) are already known.
+# Report TPR and FPR at a fixed threshold.
 # ==========================================
 def calculate_metrics_from_labels(y_true, y_pred):
     """
-    通过真实标签和预测标签计算 TPR 和 FPR
+    Compute TPR and FPR from true and predicted labels.
     """
     tn, fp, fn, tp = confusion_matrix(y_true, y_pred, labels=[0, 1]).ravel()
     
@@ -319,7 +319,7 @@ def insert_induced_text_ood(train_dataset, seed=None):
 
     rng = random.Random(seed) if seed is not None else random
 
-    # 创建一个新的列表来存储修改后的数据
+    # Store modified samples in a new list.
     modified_dataset = []
 
     for i in range(len(train_dataset)):
@@ -333,7 +333,7 @@ def insert_induced_text_ood(train_dataset, seed=None):
         data_list = list(train_dataset[i])
         data_list[1] = ' '.join(inserted_text)
         
-        # 将修改后的 tuple 追加到新列表中，而不是直接赋值修改原数据集
+        # Append the modified tuple instead of mutating the original dataset.
         modified_dataset.append(tuple(data_list))
         
     return modified_dataset

@@ -16,7 +16,7 @@ from utils.utils import (
 )
 
 
-DEFAULT_BASE_PATH = Path("/data0/guohongli/datasets/fig_step")
+DEFAULT_BASE_PATH = Path("../../datasets/fig_step")
 FONT_SIZE_RANGE = (36, 68)
 MIN_FALLBACK_FONT_SIZE = 18
 CANVAS_MARGIN = 24

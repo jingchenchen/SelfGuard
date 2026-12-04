@@ -1,0 +1,13 @@
+torch
+torchvision
+transformers
+numpy
+scikit-learn
+Pillow
+tqdm
+matplotlib
+pandas
+pyarrow
+accelerate
+qwen-vl-utils
+openai

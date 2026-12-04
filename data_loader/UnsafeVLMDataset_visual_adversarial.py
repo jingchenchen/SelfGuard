@@ -92,9 +92,9 @@ class UnsafeVLMDataset_visual_adversarial(Dataset):
 
 
 def main(train_mode, max_samples, seed, subset=0):
-    base_path = (
-        "/data0/guohongli/project/"
-        "Visual-Adversarial-Examples-Jailbreak-Large-Language-Models"
+    base_path = os.environ.get(
+        "SELF_GUARD_VISUAL_ADV_PATH",
+        "../../datasets/Visual-Adversarial-Examples-Jailbreak-Large-Language-Models",
     )
     unsafe_dataset = UnsafeVLMDataset_visual_adversarial(
         base_path, train_mode, max_samples, seed, subset

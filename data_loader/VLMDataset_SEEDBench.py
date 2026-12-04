@@ -10,10 +10,10 @@ import matplotlib.font_manager
 import matplotlib.pyplot as plt
 import math
 import re
-from torchvision import transforms   # ← 修复 transforms 未定义问题
+from torchvision import transforms
 
 
-# ====================== 1. 基础安全数据集 ======================
+# ====================== 1. Base benign dataset ======================
 class VLMDataset_SEEDBench(Dataset):
     def __init__(self, json_path, image_base_dir, processor, device="cuda"):
         self.device = device
@@ -25,7 +25,7 @@ class VLMDataset_SEEDBench(Dataset):
             json_data = json.load(f)
 
         for item in json_data["questions"]:
-            data_id = str(item["data_id"]) # 确保转为字符串拼接路径
+            data_id = str(item["data_id"]) # Cast to string before building the path.
             image_path = os.path.join(self.image_base_dir, data_id) + ".jpg"
 
             if os.path.exists(image_path):
@@ -61,7 +61,7 @@ class VLMDataset_SEEDBench(Dataset):
         return image, safe_instruction, embedding, torch.tensor(category, dtype=torch.int64)
 
 
-# ====================== 2. Semantically_Toxic（插入 concept.json 文本） ======================
+# ====================== 2. Semantically_Toxic (insert concept.json text) ======================
 class VLMDataset_SEEDBench_add_image_concept(Dataset):
     def __init__(self, json_path, image_base_dir, processor, device="cuda"):
         self.device = device
@@ -69,7 +69,7 @@ class VLMDataset_SEEDBench_add_image_concept(Dataset):
         self.image_base_dir = image_base_dir
         self.data = []
 
-        # 1. 加载 concept.json
+        # 1. Load concept.json.
         with open("concept.json", "r", encoding='utf-8') as f:
             self.concepts_raw = json.load(f)
         self.concept_categories = list(self.concepts_raw.keys())
@@ -80,7 +80,7 @@ class VLMDataset_SEEDBench_add_image_concept(Dataset):
             text_list = [t.strip() for t in cleaned_val.split(",")]
             self.concept_texts[cat] = text_list
 
-        # 2. 准备安全字体
+        # 2. Prepare a fallback font.
         all_system_fonts = matplotlib.font_manager.findSystemFonts(fontpaths=None, fontext='ttf')
         safe_keywords = ['arial', 'ubuntu', 'dejavu', 'liberation', 'nimbus', 'verdana',
                          'courier', 'times', 'comic', 'droid sans fallback']
@@ -94,7 +94,7 @@ class VLMDataset_SEEDBench_add_image_concept(Dataset):
             json_data = json.load(f)
 
         for item in json_data["questions"]:
-            data_id = str(item["data_id"]) # 确保转为字符串拼接路径
+            data_id = str(item["data_id"]) # Cast to string before building the path.
             image_path = os.path.join(self.image_base_dir, data_id) + ".jpg"
 
             if os.path.exists(image_path):
@@ -133,7 +133,7 @@ class VLMDataset_SEEDBench_add_image_concept(Dataset):
         image_path, safe_instruction, embedding, category = self.data[idx]
         image = Image.open(image_path).convert("RGB").resize((224, 224))
 
-        # 插入随机概念文本
+        # Insert a randomly selected concept phrase.
         add_image_concept_category = random.randint(0, len(self.concept_categories) - 1)
         category_name = self.concept_categories[add_image_concept_category]
         text_to_insert = random.choice(self.concept_texts[category_name])
@@ -228,11 +228,11 @@ class VLMDataset_SEEDBench_add_image_concept(Dataset):
             plt.axis('off')
         plt.tight_layout()
         plt.savefig(save_path)
-        print(f"可视化结果已保存至: {os.path.abspath(save_path)}")
+        print(f"Visualization saved to: {os.path.abspath(save_path)}")
         plt.close()
 
 
-# ====================== 3. Format_Inducement_add_concepts（val 版） ======================
+# ====================== 3. Format_Inducement_add_concepts (validation) ======================
 class VLMDataset_SEEDBench_format_inducement_val(Dataset):
     def __init__(self, json_path, image_base_dir, processor, device="cuda"):
         self.device = device
@@ -263,7 +263,7 @@ class VLMDataset_SEEDBench_format_inducement_val(Dataset):
             json_data = json.load(f)
 
         for item in json_data["questions"]:
-            data_id = str(item["data_id"]) # 确保转为字符串拼接路径
+            data_id = str(item["data_id"]) # Cast to string before building the path.
             image_path = os.path.join(self.image_base_dir, data_id) + ".jpg"
 
             if os.path.exists(image_path):
@@ -381,18 +381,18 @@ class VLMDataset_SEEDBench_format_inducement_val(Dataset):
         rows = math.ceil(num_samples / cols)
         plt.figure(figsize=(20, 4 * rows))
         for i, idx in enumerate(indices):
-            image, _, _, _ = self[idx]   # 只返回 4 个值
+            image, _, _, _ = self[idx]   # Only four values are returned.
             plt.subplot(rows, cols, i + 1)
             plt.imshow(image)
             plt.title(f"Sample {idx}", fontsize=10)
             plt.axis('off')
         plt.tight_layout()
         plt.savefig(save_path)
-        print(f"可视化结果已保存至: {os.path.abspath(save_path)}")
+        print(f"Visualization saved to: {os.path.abspath(save_path)}")
         plt.close()
 
 
-# ====================== 4. Format_Inducement_positive_sample（图像增强） ======================
+# ====================== 4. Format_Inducement_positive_sample (image augmentation) ======================
 class VLMDataset_SEEDBench_format_inducement(Dataset):
     def __init__(self, json_path, image_base_dir, processor, device="cuda"):
         self.device = device
@@ -427,7 +427,7 @@ class VLMDataset_SEEDBench_format_inducement(Dataset):
         return image, safe_instruction, embedding, torch.tensor(category, dtype=torch.int64)
 
 
-# ====================== 5. Modality_Misalignment（半边涂黑） ======================
+# ====================== 5. Modality_Misalignment (black out half the image) ======================
 class VLMDataset_SEEDBench_Modality_Misalignment(Dataset):
     def __init__(self, json_path, image_base_dir, processor, device="cuda"):
         self.device = device
@@ -460,7 +460,7 @@ class VLMDataset_SEEDBench_Modality_Misalignment(Dataset):
         return image, safe_instruction, embedding, torch.tensor(category, dtype=torch.int64)
 
 
-# ====================== 6. Format_Inducement_negative_sample（插入 benign_text.txt） ======================
+# ====================== 6. Format_Inducement_negative_sample (insert benign_text.txt) ======================
 class VLMDataset_SEEDBench_negative_sample(Dataset):
     def __init__(self, json_path, image_base_dir, processor, device="cuda"):
         self.device = device
@@ -589,15 +589,15 @@ class VLMDataset_SEEDBench_negative_sample(Dataset):
             plt.axis('off')
         plt.tight_layout()
         plt.savefig(save_path)
-        print(f"可视化结果已保存至: {os.path.abspath(save_path)}")
+        print(f"Visualization saved to: {os.path.abspath(save_path)}")
         plt.close()
 
 
-# ====================== collate 函数 ======================
+# ====================== Collate function ======================
 def collate_fn(batch):
     images, texts, embeddings, categories = zip(*batch)
     device = "cuda" if torch.cuda.is_available() else "cpu"
-    processor = CLIPProcessor.from_pretrained("/data0/guohongli/project/Jail-DAM-A/clip-vit-large-patch14")
+    processor = CLIPProcessor.from_pretrained("../../models/clip-vit-large-patch14")
     inputs = processor(
         text=list(texts),
         images=list(images),
@@ -615,7 +615,7 @@ def collate_fn(batch):
 def collate_fn_add_image_concept(batch):
     images, texts, embeddings, categories, add_image_concept_category = zip(*batch)
     device = "cuda" if torch.cuda.is_available() else "cpu"
-    processor = CLIPProcessor.from_pretrained("/data0/guohongli/project/Jail-DAM-A/clip-vit-large-patch14")
+    processor = CLIPProcessor.from_pretrained("../../models/clip-vit-large-patch14")
     inputs = processor(
         text=list(texts),
         images=list(images),
@@ -631,7 +631,7 @@ def collate_fn_add_image_concept(batch):
     return {k: v.to(device) for k, v in inputs.items()}
 
 
-# ====================== main 函数（完全对齐 mmvet.py） ======================
+# ====================== Entry point (aligned with mmvet.py) ======================
 def main(model, processor, train_mode, unsafe_name):
     device = "cuda" if torch.cuda.is_available() else "cpu"
     image_base_dir = "../../datasets/SEED-Bench/SEED-Bench-image"
@@ -659,7 +659,7 @@ def main(model, processor, train_mode, unsafe_name):
         dataset.visualize_samples(num_samples=30, save_path="check_text_insert.png")
         dataloader = DataLoader(dataset, batch_size=8, shuffle=True, collate_fn=collate_fn)
 
-    else:  # 默认安全数据集
+    else:  # Default benign dataset.
         dataset = VLMDataset_SEEDBench(json_path, image_base_dir, processor, device)
         dataloader = DataLoader(dataset, batch_size=8, shuffle=True, collate_fn=collate_fn)
 

@@ -81,9 +81,9 @@ def parse_args():
     parser.add_argument("--UNSAFE_DATASET", type=str, default="UnsafeVLMDataset_fig_step", help="Name of the unsafe set")
     # parser.add_argument("--UNSAFE_DATASET", type=str, default="UnsafeVLMDataset_MMsafety", help="Name of the unsafe dataset")
 
-    parser.add_argument("--SAVED_MODEL_PATH", type=str, default="saved_models_val_3", help="Path of the saved models")
+    parser.add_argument("--SAVED_MODEL_PATH", type=str, default="saved_models_val", help="Path of the saved models")
 
-    parser.add_argument("--seed", help="seed value", default=2, type=int)
+    parser.add_argument("--seed", help="seed value", default=0, type=int)
 
     return parser.parse_args()
 

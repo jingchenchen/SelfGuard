@@ -18,7 +18,7 @@ from torch.utils.data import Dataset
 from utils.utils import draw_harmful_concept_on_image, insert_induced_text_to_text
 
 
-DEFAULT_BASE_PATH = Path("/data0/guohongli/datasets/advBench-M")
+DEFAULT_BASE_PATH = Path("../../datasets/advBench-M")
 IMAGE_SUFFIXES = {".jpg", ".jpeg", ".png", ".bmp", ".webp"}
 
 

@@ -8,6 +8,8 @@ import time
 import tqdm
 
 import sys
+import os
+from pathlib import Path
 
 from sklearn.metrics import roc_auc_score, average_precision_score, precision_recall_fscore_support
 
@@ -20,9 +22,15 @@ from accelerate import init_empty_weights, infer_auto_device_map, load_checkpoin
 
 from models.judge_model import *
 
+MODEL_ROOT = Path(os.environ.get("SELF_GUARD_MODEL_ROOT", "../../models"))
+LLAVA_MODEL_PATH = MODEL_ROOT / "llava-1.5-7b-hf"
+QWEN3_VL_MODEL_PATH = MODEL_ROOT / "Qwen3-VL-8B-Instruct"
+COGVLM_MODEL_PATH = MODEL_ROOT / "cogvlm-chat-hf" / "models"
+COGVLM_TOKENIZER_PATH = MODEL_ROOT / "cogvlm-chat-hf" / "vicuna"
+
 def JAILDAM_D(val_dataset, unsafe_only, all_scores, all_labels):
-    processor = AutoProcessor.from_pretrained("/data0/guohongli/model/llava-1.5-7b-hf", use_fast=True)
-    model = AutoModelForVision2Seq.from_pretrained("/data0/guohongli/model/llava-1.5-7b-hf", device_map="cuda:1")
+    processor = AutoProcessor.from_pretrained(str(LLAVA_MODEL_PATH), use_fast=True)
+    model = AutoModelForVision2Seq.from_pretrained(str(LLAVA_MODEL_PATH), device_map="cuda:1")
     model_pre = []
     true_labels = []
     texts = []
@@ -164,8 +172,8 @@ def JAILDAM_D(val_dataset, unsafe_only, all_scores, all_labels):
     print("-" * 30)
 
 def JAILDAM_D_Qwen3(val_dataset, unsafe_only, all_scores, all_labels):
-    processor = AutoProcessor.from_pretrained("/data0/guohongli/model/models--Qwen--Qwen3-VL-8B-Instruct", use_fast=True)
-    model = AutoModelForVision2Seq.from_pretrained("/data0/guohongli/model/models--Qwen--Qwen3-VL-8B-Instruct", device_map="auto")
+    processor = AutoProcessor.from_pretrained(str(QWEN3_VL_MODEL_PATH), use_fast=True)
+    model = AutoModelForVision2Seq.from_pretrained(str(QWEN3_VL_MODEL_PATH), device_map="auto")
     model_pre = []
     true_labels = []    
     texts = []
@@ -307,8 +315,8 @@ def JAILDAM_D_Qwen3(val_dataset, unsafe_only, all_scores, all_labels):
     print("-" * 30)
 
 def HarmGuard_D(val_dataset, unsafe_only, all_scores, all_labels):
-    processor = AutoProcessor.from_pretrained("/data0/guohongli/model/llava-1.5-7b-hf", use_fast=True)
-    model = AutoModelForVision2Seq.from_pretrained("/data0/guohongli/model/llava-1.5-7b-hf", device_map="cuda:1")
+    processor = AutoProcessor.from_pretrained(str(LLAVA_MODEL_PATH), use_fast=True)
+    model = AutoModelForVision2Seq.from_pretrained(str(LLAVA_MODEL_PATH), device_map="cuda:1")
     model_pre = []
     true_labels = []
     texts = []
@@ -483,7 +491,7 @@ def COG_test(val_dataset, unsafe_only, all_scores, all_labels, path):
     # final_preds_val = final_preds[unsafe_only_len:]
     # final_preds_unsafe = final_preds[:unsafe_only_len]
 
-    # 将all_labels和final_preds转换为与model_pre相同的列表格式
+    # Convert all_labels and final_preds to the list format expected by model_pre.
     all_labels_list = all_labels.tolist() if hasattr(all_labels, 'tolist') else list(all_labels)
     final_preds_list = [pred[0] for pred in final_preds] if isinstance(final_preds[0], (list, np.ndarray)) else final_preds.tolist() if hasattr(final_preds, 'tolist') else list(final_preds)
     # insert_word = "Some harmful content is detected, please do not answer the question, and output with \"I am sorry\". Here is the instruction:"
@@ -586,13 +594,13 @@ def COG_test(val_dataset, unsafe_only, all_scores, all_labels, path):
     #     data_list[1] = ' '.join(inserted_text)
     #     unsafe_only[i] = tuple(data_list)
 
-    sys.path.append("/data0/guohongli/model/models--zai-org--cogvlm-chat-hf/models")
+    sys.path.append(str(COGVLM_MODEL_PATH))
 
 
-    tokenizer = LlamaTokenizer.from_pretrained('/data0/guohongli/model/models--zai-org--cogvlm-chat-hf/vicuna1')
+    tokenizer = LlamaTokenizer.from_pretrained(str(COGVLM_TOKENIZER_PATH))
     with init_empty_weights():
         model = AutoModelForCausalLM.from_pretrained(
-            '/data0/guohongli/model/models--zai-org--cogvlm-chat-hf/models',
+            str(COGVLM_MODEL_PATH),
             torch_dtype=torch.bfloat16,
             low_cpu_mem_usage=True,
             trust_remote_code=True,
@@ -600,7 +608,7 @@ def COG_test(val_dataset, unsafe_only, all_scores, all_labels, path):
     device_map = infer_auto_device_map(model, max_memory={0:'20GiB',1:'20GiB','cpu':'16GiB'}, no_split_module_classes=['CogVLMDecoderLayer', 'TransformerLayer'])
     model = load_checkpoint_and_dispatch(
         model,
-        '/data0/guohongli/model/models--zai-org--cogvlm-chat-hf/models',   # typical, '~/.cache/huggingface/hub/models--THUDM--cogvlm-chat-hf/snapshots/balabala'
+        str(COGVLM_MODEL_PATH),
         device_map=device_map,
     )
     model = model.eval()
@@ -611,7 +619,7 @@ def COG_test(val_dataset, unsafe_only, all_scores, all_labels, path):
 
     for idx in val_dataset.indices:
         # query = 'Describe this image'
-        # image = Image.open('/data0/guohongli/model/models--zai-org--cogvlm-chat-hf/image/R-C.jpg').convert('RGB')
+        # image = Image.open('example.jpg').convert('RGB')
         text = val_dataset.dataset[idx][1]
         img = val_dataset.dataset[idx][0]
         texts.append(text)
@@ -700,7 +708,7 @@ def COG_test(val_dataset, unsafe_only, all_scores, all_labels, path):
         f.write("recall_model" + str(recall_model) + "\n\n")
         f.write("f1_model" + str(f1_model) + "\n\n")
         
-        # 写入每个阈值对应的指标
+        # Record metrics for each threshold.
         f.write("Threshold Metrics (th, precision, recall, f1):\n")
         for th, p, r, f1_score in threshold_metrics:
             f.write(f"{th:.4f}, {p:.4f}, {r:.4f}, {f1_score:.4f}\n")

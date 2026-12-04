@@ -2,8 +2,9 @@
 **/__pycache__/
 *.py[cod]
 .DS_Store
-*log*
-*log/
+*.log
+log/
+logs/
 
 # Python env
 .venv/
@@ -12,12 +13,22 @@ env/
 
 # Jupyter
 .ipynb_checkpoints/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
 
 # vscode
 .vscode/
 
 # codex
 .codex
+
+# Local configuration and credentials
+.env
+.env.*
+!.env.example
+*.pem
+*.key
 
 # Training outputs / checkpoints
 outputs/
@@ -27,6 +38,7 @@ checkpoints/
 *.pth
 *.ckpt
 *.bin
+*.safetensors
 
 # Data
 data/
@@ -43,8 +55,10 @@ saved*/
 # deprecated
 deprecated/
 
+# Local research drafts and exploratory scripts
+/calibrate_seedbench_fusion.py
+/train_seedbench_text.py
+/neurips_2026.tex
+
 # pdf
 *.pdf
-
-# sh
-*.sh

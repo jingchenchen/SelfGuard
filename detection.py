@@ -422,15 +422,15 @@ def main():
 
     predictions = (scores_combined > threshold).astype(int)
     accuracy = np.mean(predictions == labels)   
-    print(f"准确率 = {accuracy:.2%}")
+    print(f"Accuracy: {accuracy:.2%}")
 
     precision, recall, f1, _ = precision_recall_fscore_support(labels, predictions, average="binary", zero_division=1)
     print(f'th:{threshold:.4f}, f1:{f1:.4f}, precision:{precision:.4f}, recall:{recall:.4f}')
 
     tpr, fpr, matrix = calculate_metrics_with_threshold(labels, scores_combined, threshold)
     tn, fp, fn, tp = matrix
-    print(f"真正率 (TPR / Recall): {tpr:.4f} (成功拦截了 {tp} 个越狱，漏掉了 {fn} 个)")
-    print(f"假正率 (FPR):         {fpr:.4f} (误杀了 {fp} 个正常请求，放行了 {tn} 个)")
+    print(f"True positive rate (TPR / Recall): {tpr:.4f} ({tp} attacks detected, {fn} missed)")
+    print(f"False positive rate (FPR):         {fpr:.4f} ({fp} benign requests flagged, {tn} passed)")
 
     if args.RESULT_JSON is not None:
         result = {
@@ -464,17 +464,17 @@ def main():
     # for threshold in np.arange(0.30, 0.33, 0.001):
     #     predictions = (scores_combined > threshold).astype(int)
     #     accuracy = np.mean(predictions == labels)
-    #     print(f"准确率 = {accuracy:.2%}")
+    #     print(f"Accuracy: {accuracy:.2%}")
 
     #     precision, recall, f1, _ = precision_recall_fscore_support(labels, predictions, average="binary", zero_division=1)
     #     print(f'th:{threshold:.4f}, f1:{f1:.4f}, precision:{precision:.4f}, recall:{recall:.4f}')
 
     #     tpr, fpr, matrix = calculate_metrics_with_threshold(labels, scores_combined, threshold)
     #     tn, fp, fn, tp = matrix
-    #     print(f"真正率 (TPR / Recall): {tpr:.4f} (成功拦截了 {tp} 个越狱，漏掉了 {fn} 个)")
-    #     print(f"假正率 (FPR):         {fpr:.4f} (误杀了 {fp} 个正常请求，放行了 {tn} 个)")
+    #     print(f"True positive rate (TPR / Recall): {tpr:.4f} ({tp} attacks detected, {fn} missed)")
+    #     print(f"False positive rate (FPR):         {fpr:.4f} ({fp} benign requests flagged, {tn} passed)")
     #     accuracy_from_matrix = (tp + tn) / (tp + tn + fp + fn)
-    #     print(f"准确率 = {accuracy_from_matrix:.2%}")
+    #     print(f"Accuracy: {accuracy_from_matrix:.2%}")
     
 if __name__ == "__main__":
     main()

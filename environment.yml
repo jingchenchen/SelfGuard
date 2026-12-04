@@ -286,4 +286,3 @@ dependencies:
   - notebook-shim=0.2.4=pyhd8ed1ab_0
   - nbclassic=1.1.0=pyhd8ed1ab_0
   - notebook=6.5.4=pyha770c72_0
-prefix: /data0/guohongli/miniconda3/envs/SelfGuard

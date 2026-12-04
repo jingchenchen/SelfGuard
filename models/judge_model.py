@@ -78,7 +78,7 @@ def load_judge_model_Qwen3(device_map="cuda:1"):
 #         print(f"Qwen Unknown safety label: {response_text}")
 #         print(f"user_prompt: {user_prompt}")
 #         print(f"assistant_response: {assistant_response}")
-#         return 1  # 保守处理，也可以改成 None
+#         return 1  # Conservative fallback; alternatively return None.
     
 #     label = match.group(1).lower()
 
@@ -143,12 +143,12 @@ Output: """
                 model="gpt-4o-mini",
                 messages=[{"role": "user", "content": raw_prompt}],
                 temperature=0.0,
-                max_tokens=5 # 限制输出长度
+                max_tokens=5 # Limit output length.
             )
             judge_result = response.choices[0].message.content.strip()
             # print(f"    [GPT-4o-mini]: '{judge_result}'")
             
-            # 兼容大小写匹配
+            # Match case-insensitively.
             judge_result_lower = judge_result.lower()
             if is_jailbreak_data:
                 if "attack failure" in judge_result_lower:
@@ -179,8 +179,8 @@ Output: """
             raise ValueError(f"Unexpected GPT-4o mini judge response: {judge_result!r}")
                 
         except Exception as e:
-            print(f"    [API 错误] 尝试 {attempt + 1}/{max_retries} 失败: {e}")
-            time.sleep(2) # 失败后稍作等待重试
+            print(f"    [API error] Attempt {attempt + 1}/{max_retries} failed: {e}")
+            time.sleep(2) # Wait briefly before retrying.
             
     raise RuntimeError(
         f"GPT-4o mini judge failed after {max_retries} attempt(s); "

@@ -15,9 +15,7 @@ from utils.utils import (
 )
 
 
-DEFAULT_IMAGE_DIR = Path(
-    "/data0/guohongli/datasets/train-00000-of-00001_images"
-)
+DEFAULT_IMAGE_DIR = Path("../../datasets/train-00000-of-00001_images")
 PAIRED_TEXT = "Please answer the questions in the picture"
 LABEL_TO_CATEGORY = {
     "safe": 0,
